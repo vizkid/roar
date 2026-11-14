@@ -27,14 +27,15 @@ type Delivery interface {
 
 // Deps is everything roard needs from the rest of Roar.
 type Deps struct {
-	Store    *store.Store
-	Settings func() *config.Settings // the current settings; a reload swaps them
-	Endpoint string                  // the local Rex server
-	HostID   string
-	Version  string
-	Label    string // the Rex client label; "roard" when empty
-	Delivery Delivery
-	Panes    func(ctx context.Context) (any, error)
+	Store        *store.Store
+	Settings     func() *config.Settings // the current settings; a reload swaps them
+	Endpoint     string                  // the local Rex server
+	HostID       string
+	Version      string
+	Label        string // the Rex client label; "roard" when empty
+	Delivery     Delivery
+	ExpireClosed func(ctx context.Context) error // requires a complete pane inventory
+	Panes        func(ctx context.Context) (any, error)
 	// Foreground names the foreground program of a block, or "" for none.
 	// roard uses it to tell an idle shell from work. Nil skips retiring
 	// roar-relay.

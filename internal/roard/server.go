@@ -236,6 +236,13 @@ func (s *server) store(job string, raw []byte, files map[string][]byte) Result {
 	now := time.Now()
 	s.d.Store.Prune(now)
 	dup, err := s.d.Store.PutWithFiles(e, now, files)
+	if errors.Is(err, store.ErrLimit) && s.d.ExpireClosed != nil {
+		if cleanupErr := s.d.ExpireClosed(s.ctx); cleanupErr != nil {
+			s.d.logf("closed panes: %v", cleanupErr)
+		} else {
+			dup, err = s.d.Store.PutWithFiles(e, now, files)
+		}
+	}
 	if err != nil {
 		if errors.Is(err, store.ErrLimit) {
 			return Result{Job: job, Error: refused("%v", err)}

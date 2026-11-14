@@ -173,6 +173,11 @@ func (w *watcher) drain() {
 // reconcile reads every queued pane: on start, after a reconnect, and after
 // the store watch reports an error.
 func (w *watcher) reconcile() {
+	if w.d.ExpireClosed != nil {
+		if err := w.d.ExpireClosed(w.ctx); err != nil {
+			w.d.logf("closed panes: %v", err)
+		}
+	}
 	w.d.Store.SettleOrphans(time.Now())
 	blocks, err := w.d.Store.QueuedBlocks()
 	if err != nil {

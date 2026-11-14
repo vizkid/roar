@@ -35,7 +35,7 @@ func cmdMCP(ctx context.Context, env Env, _ []string) error {
 	cfg := claude.Config{
 		Store: st, Block: block, ParentPID: ppid,
 		ParentArgs: parentArgs,
-		Transcript: func() (string, error) { return claude.TranscriptPath(configDir, ppid) },
+		Transcript: claude.TranscriptLocator(configDir, ppid),
 		AgentStatus: func(ctx context.Context) (claude.Status, error) {
 			s, err := rc.ProgramStatus(ctx, session, block)
 			if err != nil {

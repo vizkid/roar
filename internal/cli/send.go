@@ -102,7 +102,14 @@ func cmdSend(ctx context.Context, env Env, args []string) error {
 		}
 		return printResult(env, e.ID, r.State, r.Reason, *asJSON)
 	}
-	if _, err := st.PutWithFiles(e, now, files); err != nil {
+	_, err = st.PutWithFiles(e, now, files)
+	if errors.Is(err, store.ErrLimit) {
+		if cleanupErr := expireClosed(ctx, env); cleanupErr != nil {
+			return cleanupErr
+		}
+		_, err = st.PutWithFiles(e, now, files)
+	}
+	if err != nil {
 		return err
 	}
 	if err := st.RecordSent(e); err != nil {

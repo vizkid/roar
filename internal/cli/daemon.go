@@ -48,8 +48,9 @@ func cmdDaemon(ctx context.Context, env Env, args []string) error {
 	return roard.Run(ctx, roard.Deps{
 		Store: st, Settings: cur.Load, Endpoint: rexctl.LocalEndpoint(env.Getenv, env.Getenv("HOME")),
 		HostID: w.HostID, Version: version(), Label: env.Getenv("ROAR_ROARD_LABEL"),
-		Delivery: blockDelivery{d, logf},
-		Panes:    func(ctx context.Context) (any, error) { return localPanes(ctx, env) },
+		Delivery:     blockDelivery{d, logf},
+		ExpireClosed: func(ctx context.Context) error { return expireClosed(ctx, env) },
+		Panes:        func(ctx context.Context) (any, error) { return localPanes(ctx, env) },
 		Foreground: func(ctx context.Context, session, block string) (string, error) {
 			p, err := localRex(env).Process(ctx, session, block)
 			if err != nil || p.Foreground == nil {
