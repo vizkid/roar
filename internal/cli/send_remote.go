@@ -7,9 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 
 	"github.com/vizkid/rexkit/rex"
 	"github.com/vizkid/roar/internal/config"
@@ -99,17 +97,13 @@ func remoteHost(env Env, server string) remote.Host {
 func sendRemote(ctx context.Context, env Env, e envelope.Envelope, files map[string][]byte) (remote.Result, error) {
 	server := e.To.Endpoint
 	if server == "" {
-		return remote.Result{}, errors.New("no_route: the recipient has no Rex endpoint")
+		return remote.Result{}, errors.Join(remote.ErrRefused, errors.New("no_route: the recipient has no Rex endpoint"))
 	}
 	p, err := peerFor(ctx, env, server)
 	if err != nil {
 		return remote.Result{}, err
 	}
-	// The send's own budget replaces the two-minute command deadline, which
-	// a slow link can need more than. Ctrl-C and SIGTERM still end it.
-	sctx, stop := signal.NotifyContext(context.WithoutCancel(ctx), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	row, err := p.Send(sctx, e, files)
+	row, err := p.Send(ctx, e, files)
 	saveRTT(env, p)
 	if errors.Is(err, remote.ErrNoRoard) {
 		return remote.Result{}, fmt.Errorf("roard_not_running: no roard answers on %s; roar install sets it up", server)
@@ -117,7 +111,7 @@ func sendRemote(ctx context.Context, env Env, e envelope.Envelope, files map[str
 	if err != nil && !errors.Is(err, remote.ErrUnknown) {
 		return remote.Result{}, err
 	}
-	return remote.Result{ID: e.ID, State: row.State, Reason: cmp.Or(row.HoldReason, row.Reason)}, err
+	return remote.Result{ID: e.ID, State: row.State, Reason: cmp.Or(row.HoldReason, row.Reason), Proof: row.Proof, Boundary: row.Boundary}, err
 }
 
 // cmdInstall copies this roar binary, or the --binary build for another

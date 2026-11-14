@@ -30,7 +30,7 @@ func TestClosedPaneExpiresWithoutClaimingReceipt(t *testing.T) {
 		t.Fatalf("expire %d %v", n, err)
 	}
 	m, _ := s.Get(e.ID)
-	if m.Record.State != Expired || m.Record.Reason != "recipient_closed" || m.Record.Proof != "" || m.Envelope.Text != "keep the body" {
+	if m.Record.State != Undeliverable || m.Record.Reason != "recipient_closed" || m.Record.Proof != "" || m.Envelope.Text != "keep the body" {
 		t.Fatalf("expired %+v", m)
 	}
 	if m, _ := s.Get(active.ID); m.Record.State != Queued {
@@ -66,5 +66,25 @@ func TestClosedInventoryPreservesNewerMessages(t *testing.T) {
 	m, _ := s.Get(e.ID)
 	if m.Record.State != Queued {
 		t.Fatalf("new message %+v", m.Record)
+	}
+}
+
+func TestPrunePreservesClosedPaneFailuresAndLegacyRecords(t *testing.T) {
+	for _, state := range []State{Expired, Undeliverable} {
+		s := newStore(t)
+		e := msg("block:closed", "recoverable body")
+		put(t, s, e)
+		c, _ := s.Claim(e.ID)
+		if err := c.Move(state, t0, func(r *Record) { r.Reason = "recipient_closed" }); err != nil {
+			t.Fatal(err)
+		}
+		c.Release()
+		if err := s.Prune(t0.Add(30 * 24 * time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		m, err := s.Get(e.ID)
+		if err != nil || m.Envelope.Text != "recoverable body" || m.Record.DeliveryState() != Undeliverable {
+			t.Fatalf("lost closed-pane failure: %+v %v", m, err)
+		}
 	}
 }

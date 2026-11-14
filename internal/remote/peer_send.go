@@ -89,6 +89,9 @@ func (p *Peer) Send(ctx context.Context, e envelope.Envelope, files map[string][
 		if err == nil {
 			return row, nil
 		}
+		if capacity(err) {
+			return roard.Row{}, errors.Join(ErrCapacity, err)
+		}
 		if fatal(err) && !(st.committed && (errors.Is(err, ErrNoRoard) || errors.Is(err, ErrRoardAmbiguous))) {
 			return roard.Row{}, refusal(err)
 		}
@@ -164,7 +167,7 @@ func (p *Peer) await(ctx context.Context, l *link, st *sendState) (roard.Row, er
 			}
 		case <-printBy.C:
 			if st.last.State == "" {
-				st.last = roard.Row{ID: st.e.ID, State: "queued"}
+				return st.last, ErrUnknown
 			}
 			return st.last, nil
 		case <-stall.C:

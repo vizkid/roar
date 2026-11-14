@@ -4,7 +4,7 @@ Message routing between [Rex](https://www.superlogical.com/rex/) sessions and pa
 
 Roar delivers through an agent's native channel when one is connected: Claude Code channels, or the Codex App Server daemon that every Codex TUI already uses.
 Without one, it types through Rex, but only after proving that the pane holds an agent with an empty composer.
-Otherwise it holds the message. There is no daemon: the commands share a directory of files.
+Otherwise it holds the message. Commands share a directory of files; the roard service delivers queued messages and retries outgoing messages.
 
 The design and its evidence are in [docs/SPEC.md](docs/SPEC.md).
 
@@ -70,9 +70,11 @@ Where no label matches, a hint names the pane: the agent it runs (`codex@roar`, 
 | Any other Codex, or Devin CLI | Typed through Rex when the composer is empty (`submitted`). Mid-turn, Enter adds the message to the running turn (proof `rex_steer`). |
 | Anything else | Held; never typed into |
 
-When Roar holds a typed message, it starts a watcher on that host if none runs. The watcher delivers the message when the pane comes to rest, then exits once nothing is held. It runs as `roar deliver --watch --until-idle` in a `roar-watch` block of the `roar-relay` session.
+The roard service watches Rex events and delivers held messages when the pane can accept them. `roar setup` installs the service.
 `roar ready <target>` reports whether a pane could take typed input now (exit 0 yes, 1 wait, 2 never).
 `roar panes [host]` lists every pane with its agent, the delivery path Roar would use, its readiness, and how many messages wait there.
+Messages for another host are saved at the sender before transmission, including attachments. A capacity refusal prints `queued remote_capacity`. The roard service retries with backoff and resumes after a restart. Receiver deduplication uses the original message ID.
+Closed-pane messages show `undeliverable`; their bodies and attachments remain available through `roar read <id>`. Roar never redirects them to a replacement pane.
 A message whose delivery outcome is unknown is never retried automatically. Check the conversation, then run `roar resolve <id> --read` or `--requeue`.
 
 ## Checks

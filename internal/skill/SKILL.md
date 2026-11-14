@@ -24,6 +24,9 @@ roar send --file <path> <name> "text"       # attach; repeatable
 `roar send` prints `<id> <state> [reason]`. No follow-up check is needed.
 `read` or `submitted`: delivered. `queued`: held until the agent is free; it goes out later, so do not resend.
 `written`: a native adapter handed the message to the provider; receipt is not yet confirmed. Do not resend.
+`queued remote_capacity`: saved at the sender; roard retries automatically with the original ID and attachments.
+`forwarded`: stored at the receiver; awaiting delivery.
+`undeliverable`: the recipient pane closed or rejected the message permanently. The body stays available through `roar read <id>`.
 `unknown`: delivery is uncertain and will not be retried; tell your user.
 `unbound_codex_thread`: Roar does not yet know your pane; it learns it from the first message you receive.
 In Antigravity (agy), run `roar bind agy` once per session so messages reach you directly, also while you work.

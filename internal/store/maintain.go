@@ -15,7 +15,9 @@ const DefaultRetention = 7 * 24 * time.Hour
 // Prune removes finished messages older than s.Retention, and their sent
 // records. Unread messages are never pruned.
 func (s *Store) Prune(now time.Time) error {
-	all, err := s.allWhere(func(r Record) bool { return r.State.Final() && now.Sub(r.UpdatedAt) >= s.Retention })
+	all, err := s.allWhere(func(r Record) bool {
+		return r.State.Final() && r.State != Undeliverable && r.Reason != "recipient_closed" && r.Reason != "dead_pane" && now.Sub(r.UpdatedAt) >= s.Retention
+	})
 	if err != nil {
 		return err
 	}
@@ -41,6 +43,13 @@ func (s *Store) Prune(now time.Time) error {
 	sent, _ := filepath.Glob(filepath.Join(s.root, "sent", "rm-*.json"))
 	for _, f := range sent {
 		if info, err := os.Stat(f); err == nil && now.Sub(info.ModTime()) > s.Retention {
+			id := strings.TrimSuffix(filepath.Base(f), ".json")
+			if _, err := s.Get(id); err == nil {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(s.root, "outbox", "ids", id)); err == nil {
+				continue
+			}
 			os.Remove(f)
 		}
 	}

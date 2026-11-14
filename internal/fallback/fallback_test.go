@@ -124,7 +124,7 @@ func TestNeverTypesIntoShellAndExpiresDeadPane(t *testing.T) {
 	session, dead := rextest.Session(t, f.rex, rextest.Label("dead"), "true")
 	time.Sleep(500 * time.Millisecond)
 	e = f.queue(session, dead, "hello")
-	want(t, f.attempt(e.ID), store.Expired, "dead_pane")
+	want(t, f.attempt(e.ID), store.Undeliverable, "dead_pane")
 }
 
 func TestChangeBetweenPasteAndEnterLeavesUnknown(t *testing.T) {

@@ -132,9 +132,9 @@ func TestRoardDeliversEachHeldSendInTurn(t *testing.T) {
 	}
 }
 
-// A held message for a pane that closes expires on block_closed, with no
+// A held message for a pane that closes becomes undeliverable, with no
 // other wake-up.
-func TestRoardExpiresHeldSendWhenPaneCloses(t *testing.T) {
+func TestRoardReportsUndeliverableWhenPaneCloses(t *testing.T) {
 	h := newHarness(t)
 	h.daemon()
 	sender := h.pane("sender")
@@ -151,8 +151,8 @@ func TestRoardExpiresHeldSendWhenPaneCloses(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.Control("exit") // the block ran only the agent, so it closes
-	eventually(t, 20*time.Second, "roard did not expire the message", func() bool {
+	eventually(t, 20*time.Second, "roard did not report the closed pane", func() bool {
 		m, _ := st.Get(res.ID)
-		return m.Record.State == store.Expired
+		return m.Record.State == store.Undeliverable
 	})
 }

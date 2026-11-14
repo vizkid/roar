@@ -38,7 +38,7 @@ func TestCapacityRetriesAfterClosedPaneCleanup(t *testing.T) {
 	if result.Error != nil || calls != 1 || len(result.Rows) != 1 || result.Rows[0].State != "queued" {
 		t.Fatalf("result %+v calls %d", result, calls)
 	}
-	if m, _ := st.Get(old.ID); m.Record.State != store.Expired || m.Record.Proof != "" {
+	if m, _ := st.Get(old.ID); m.Record.State != store.Undeliverable || m.Record.Proof != "" {
 		t.Fatalf("old message %+v", m.Record)
 	}
 }

@@ -66,7 +66,7 @@ type Row struct {
 
 func rowOf(m store.Message) Row {
 	r := m.Record
-	return Row{ID: m.Envelope.ID, State: string(r.State), HoldReason: r.HoldReason, Reason: r.Reason,
+	return Row{ID: m.Envelope.ID, State: string(r.DeliveryState()), HoldReason: r.HoldReason, Reason: r.Reason,
 		Proof: r.Proof, Boundary: r.Boundary, Revision: r.Revision, UpdatedAt: r.UpdatedAt}
 }
 

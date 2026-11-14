@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/vizkid/roar/internal/envelope"
-	"github.com/vizkid/roar/internal/remote"
 	"github.com/vizkid/roar/internal/store"
 )
 
@@ -87,17 +86,8 @@ func cmdSend(ctx context.Context, env Env, args []string) error {
 	st.Prune(now)
 
 	if to.HostID != from.HostID {
-		r, err := sendRemote(ctx, env, e, files)
-		if errors.Is(err, remote.ErrUnknown) {
-			// The message may have landed. Report its ID, as for any
-			// unknown outcome, so the sender can check before resending.
-			fmt.Fprintf(env.Stderr, "roar: %v\n", err)
-			r, err = remote.Result{ID: e.ID, State: "unknown", Reason: "remote_outcome_unknown"}, nil
-		}
+		r, err := queueOutgoing(ctx, env, st, e, files)
 		if err != nil {
-			return err
-		}
-		if err := st.RecordSent(e); err != nil {
 			return err
 		}
 		return printResult(env, e.ID, r.State, r.Reason, *asJSON)
@@ -108,6 +98,13 @@ func cmdSend(ctx context.Context, env Env, args []string) error {
 			return cleanupErr
 		}
 		_, err = st.PutWithFiles(e, now, files)
+	}
+	if errors.Is(err, store.ErrLimit) {
+		r, err := queueOutgoing(ctx, env, st, e, files)
+		if err != nil {
+			return err
+		}
+		return printResult(env, e.ID, r.State, r.Reason, *asJSON)
 	}
 	if err != nil {
 		return err

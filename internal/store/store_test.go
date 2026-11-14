@@ -102,13 +102,14 @@ func TestInboxOrderAndFilter(t *testing.T) {
 
 func TestTransitions(t *testing.T) {
 	allowed := map[State][]State{
-		Queued:     {Written, Submitting, Read, Expired},
-		Written:    {Accepted, Read, Queued, Unknown, Expired},
-		Accepted:   {Read, Queued, Expired},
+		Queued:     {Written, Submitting, Read, Expired, Undeliverable},
+		Written:    {Accepted, Read, Submitted, Forwarded, Queued, Unknown, Expired, Undeliverable},
+		Accepted:   {Read, Queued, Expired, Undeliverable},
 		Submitting: {Submitted, Unknown},
 		Unknown:    {Read, Queued},
+		Forwarded:  {Read, Submitted, Undeliverable, Unknown},
 	}
-	all := []State{Queued, Written, Accepted, Read, Submitting, Submitted, Unknown, Expired}
+	all := []State{Queued, Written, Accepted, Read, Submitting, Submitted, Unknown, Expired, Undeliverable, Forwarded}
 	for _, from := range all {
 		for _, to := range all {
 			want := false

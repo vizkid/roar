@@ -131,6 +131,14 @@ The agent sees one header line, then the body: `[roar <id> from <session-label>/
 The header carries no usage hint. The [agent skill](#agent-skill) teaches the agent to answer, so no message pays for instructions.
 Roar strips control characters and newlines from every header field.
 
+## Durable outgoing delivery
+
+Before sending to another host, save the immutable envelope and attachments in the sender's `outbox/`. Record the sender's routing details before the first attempt. A capacity refusal retains the message as `queued remote_capacity`. The roard service checks work every `outbox.poll` (default 5 seconds). Persist retry times with the message and apply `sender.connect` backoff. Restart resumes queued work. Retries use the original ID, target IDs, and attachment bytes. Receiver storage deduplicates by message ID.
+
+A confirmed remote acceptance changes the outgoing record to `forwarded`. Check receiver status until delivery or a permanent failure. Forwarded records are never transmitted again. Confirmed closed-pane failures become `undeliverable` and retain their bodies and attachments. `roar status` reports the failure; `roar read <id>` reads the retained message. A replacement pane requires a new, explicit destination.
+
+A send interrupted during transmission first checks the receiver after restart. A recorded receipt settles the outgoing record. Missing receipt evidence leaves it `unknown`; automatic delivery never repeats an uncertain attempt. Permanent refusals remain `undeliverable`. `roar withdraw` can cancel a queued outgoing message. `roar resolve` can settle an outgoing `unknown` after an operator checks delivery.
+
 ## Attachments
 
 `roar send --file PATH` attaches a file. The flag repeats. The files travel with the message and are on the recipient's host before the agent reads the message.
@@ -162,7 +170,7 @@ $ROAR_HOME/
 ```
 
 The `ids/` link is written after the rename into `box/`. A crash between the two leaves only the box entry, so lookup falls back to searching `box/*/<id>`.
-`sent/` keeps no body. The recipient's host may be another machine, so the sender keeps only routing details.
+`sent/` keeps routing details. `outbox/` uses the same store layout to retain outgoing envelopes, bodies, attachments, and retry records before transmission. Local capacity refusals also use this queue.
 
 | Operation | How |
 | --- | --- |
@@ -173,11 +181,11 @@ The `ids/` link is written after the rename into `box/`. A crash between the two
 | Is a watcher live? | The watcher holds `watch.lock` for as long as it runs. Commands test it with a non-blocking `flock`, as for adapters. |
 | Wake an adapter | Adapters poll their `box/<block>/` directory every 250 ms. A directory read is cheap, and polling needs no platform file watcher. |
 
-Messages for a confirmed closed pane expire with `recipient_closed`; this does not claim receipt. A complete Rex pane inventory is required. Failed inventory reads preserve all messages. Messages updated during the inventory stay intact. Cleanup runs when roard reconciles and before refusing a send at capacity. Uncertain attempts remain unresolved.
+Messages for a confirmed closed pane become `undeliverable` with `recipient_closed`; this does not claim receipt. A complete Rex pane inventory is required. Failed inventory reads preserve all messages. Messages updated during the inventory stay intact. Cleanup runs when roard reconciles and before refusing a send at capacity. Uncertain attempts remain unresolved.
 
-Retention: unread messages are never pruned. Read and expired messages are kept 7 days (`store.retention`), so a late reply can still find its original. Pruning runs during `roar send` and `roar enqueue`.
+Retention: unread messages are never pruned. Undeliverable messages and legacy closed-pane failures retain their bodies and attachments until explicitly removed. Read, submitted, and withdrawn messages are kept 7 days (`store.retention`), so a late reply can still find its original. Pruning runs during `roar send` and `roar enqueue`.
 
-Limits: 256 KiB per message body, 16 MiB of attachments per message, and for unread messages 2 MiB of bodies per recipient, 16 MiB of bodies per host, 256 MiB of attachments per host, and 1,000 messages per host. The unread limits are the defaults of `store.unread_per_recipient`, `store.unread_per_host`, `store.files_per_host` and `store.unread_messages`. A send over a limit is refused before anything is stored. Two simultaneous sends can both pass: the limits stop runaway senders, not same-user attackers.
+Limits: 256 KiB per message body, 16 MiB of attachments per message, and for unread messages 2 MiB of bodies per recipient, 16 MiB of bodies per host, 256 MiB of attachments per host, and 1,000 messages per host. The unread limits are the defaults of `store.unread_per_recipient`, `store.unread_per_host`, `store.files_per_host` and `store.unread_messages`. A receiver at capacity refuses storage. The sender retains the message as `queued remote_capacity` and retries automatically. The outgoing store has the same configured limits; exhaustion there refuses a new send before acceptance. Two simultaneous sends can both pass: the limits stop runaway senders, not same-user attackers.
 
 A message is found only in `box/<its recipient>/<its ID>` under the store. An index link or box entry that resolves anywhere else, or holds an envelope with another ID, is treated as missing.
 
@@ -221,7 +229,7 @@ Status alone cannot prove an empty composer. A typed draft leaves the status `id
 | No native adapter, and the readiness proof says empty (Claude or Codex at rest, or Codex mid-turn) | Fallback, by whichever `roar send`, `roar enqueue`, or `roar deliver` holds the message lock |
 | No native adapter, and the proof says busy, draft, modal, or unknown | Hold, and start the [watcher](#the-watcher) if none runs. It retries when the pane comes to rest. |
 | The pane runs something that is not an agent, such as a shell | Hold with `wrong_program`. Roar never types into it; an agent may start there later, and a person can still read the message with `roar inbox`. |
-| The block is gone or its program exited | Expire with `dead_pane` |
+| The block is gone or its program exited | Retain as `undeliverable` with `dead_pane` |
 | An earlier attempt for this message has an unknown outcome | Hold. Nothing tries again until `roar resolve`. |
 
 A pane can gain or lose its native adapter. Roar decides per attempt, never per message.

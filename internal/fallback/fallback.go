@@ -69,7 +69,7 @@ func (d *Deliverer) Attempt(ctx context.Context, id string) (Outcome, error) {
 	r := ready.Probe(ctx, d.Rex, to.Session, to.Block, 0)
 	switch {
 	case r.Verdict == ready.Refuse && r.Reason == "dead_pane":
-		err := c.Move(store.Expired, d.Now(), func(rec *store.Record) { rec.Reason = r.Reason })
+		err := c.Move(store.Undeliverable, d.Now(), func(rec *store.Record) { rec.Reason = r.Reason })
 		return outcome(c.Message()), err
 	case r.Verdict != ready.Empty:
 		// A pane running something else may start an agent later, and its

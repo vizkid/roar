@@ -6,23 +6,26 @@ import "time"
 type State string
 
 const (
-	Queued     State = "queued"
-	Written    State = "written"    // a native adapter handed it to the provider
-	Accepted   State = "accepted"   // Claude recorded it as enqueued
-	Read       State = "read"       // provider receipt, or the recipient marked it
-	Submitting State = "submitting" // the fallback began typing
-	Submitted  State = "submitted"  // Enter sent and Rex reported the agent working
-	Unknown    State = "unknown"    // an attempt ended without a result
-	Expired    State = "expired"
+	Queued        State = "queued"
+	Written       State = "written"    // a native adapter handed it to the provider
+	Accepted      State = "accepted"   // Claude recorded it as enqueued
+	Read          State = "read"       // provider receipt, or the recipient marked it
+	Submitting    State = "submitting" // the fallback began typing
+	Submitted     State = "submitted"  // Enter sent and Rex reported the agent working
+	Unknown       State = "unknown"    // an attempt ended without a result
+	Expired       State = "expired"
+	Undeliverable State = "undeliverable"
+	Forwarded     State = "forwarded"
 )
 
 var moves = map[State][]State{
-	Queued:     {Written, Submitting, Read, Expired},
-	Written:    {Accepted, Read, Queued, Unknown, Expired},
-	Accepted:   {Read, Queued, Expired},
+	Queued:     {Written, Submitting, Read, Expired, Undeliverable},
+	Written:    {Accepted, Read, Submitted, Forwarded, Queued, Unknown, Expired, Undeliverable},
+	Accepted:   {Read, Queued, Expired, Undeliverable},
 	Submitting: {Submitted, Unknown},
 	// Only an operator's `roar resolve` leaves Unknown.
-	Unknown: {Read, Queued},
+	Unknown:   {Read, Queued},
+	Forwarded: {Read, Submitted, Undeliverable, Unknown},
 }
 
 // CanMove reports whether a message may go from one state to another.
@@ -37,7 +40,7 @@ func CanMove(from, to State) bool {
 
 // Final reports whether no further delivery can happen.
 func (s State) Final() bool {
-	return s == Read || s == Submitted || s == Expired
+	return s == Read || s == Submitted || s == Expired || s == Undeliverable
 }
 
 // Record is the mutable half of a message, replaced atomically on every change.
@@ -58,8 +61,9 @@ type Record struct {
 	Writer    string    `json:"writer,omitempty"`
 	WrittenAt time.Time `json:"written_at,omitzero"`
 	// ForegroundPID is the agent process the fallback proved ready.
-	ForegroundPID int `json:"foreground_pid,omitempty"`
-	Attempts      int `json:"attempts,omitempty"`
+	ForegroundPID int       `json:"foreground_pid,omitempty"`
+	Attempts      int       `json:"attempts,omitempty"`
+	NextAttempt   time.Time `json:"next_attempt,omitzero"`
 	// History lists each change of state or reason, oldest first, so a
 	// message held for hours shows why. It keeps the last MaxHistory.
 	History []Step `json:"history,omitempty"`
@@ -89,4 +93,12 @@ func (r *Record) note() {
 	if len(r.History) > MaxHistory {
 		r.History = r.History[len(r.History)-MaxHistory:]
 	}
+}
+
+// DeliveryState also recognises closed-pane failures recorded by older builds.
+func (r Record) DeliveryState() State {
+	if r.State == Expired && (r.Reason == "recipient_closed" || r.Reason == "dead_pane") {
+		return Undeliverable
+	}
+	return r.State
 }

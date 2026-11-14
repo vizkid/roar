@@ -43,6 +43,11 @@ func cmdDaemon(ctx context.Context, env Env, args []string) error {
 	if err != nil {
 		return fmt.Errorf("rex whoami: %w", err)
 	}
+	stopOutgoing, err := startOutgoing(ctx, env, st, cur.Load, logf)
+	if err != nil {
+		return err
+	}
+	defer stopOutgoing()
 	d := deliverer(env, st)
 	logf("roard %s starting, store %s", version(), st.Root())
 	return roard.Run(ctx, roard.Deps{

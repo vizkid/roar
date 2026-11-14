@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/vizkid/roar/internal/envelope"
+	"github.com/vizkid/roar/internal/outbox"
 	"github.com/vizkid/roar/internal/store"
 )
 
@@ -62,6 +63,14 @@ func cmdRead(ctx context.Context, env Env, args []string) error {
 		return err
 	}
 	m, err := st.Get(pos[0])
+	if err != nil {
+		if outgoing, openErr := outbox.Open(st); openErr == nil {
+			m, err = outgoing.Get(pos[0])
+			if err == nil {
+				st = outgoing
+			}
+		}
+	}
 	if err != nil {
 		return fmt.Errorf("no_such_message: %s", pos[0])
 	}

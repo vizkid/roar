@@ -9,7 +9,7 @@ import (
 // Pass the inventory start time so messages created during it stay intact.
 // Uncertain attempts stay unresolved; closure does not prove receipt.
 func (s *Store) ExpireClosed(live map[string]bool, now time.Time) (int, error) {
-	eligible := func(r Record) bool { return CanMove(r.State, Expired) && !r.UpdatedAt.After(now) }
+	eligible := func(r Record) bool { return CanMove(r.State, Undeliverable) && !r.UpdatedAt.After(now) }
 	all, err := s.allWhere(eligible)
 	if err != nil {
 		return 0, err
@@ -27,7 +27,7 @@ func (s *Store) ExpireClosed(live map[string]bool, now time.Time) (int, error) {
 			return n, err
 		}
 		if eligible(c.Message().Record) {
-			err = c.Move(Expired, now, func(r *Record) { r.Reason = "recipient_closed" })
+			err = c.Move(Undeliverable, now, func(r *Record) { r.Reason = "recipient_closed" })
 			if err == nil {
 				n++
 			}

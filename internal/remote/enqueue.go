@@ -11,9 +11,11 @@ import (
 
 // Result is what the remote `roar enqueue` reported.
 type Result struct {
-	ID     string
-	State  string // a store state, or "duplicate"
-	Reason string
+	ID       string
+	State    string // a store state, or "duplicate"
+	Reason   string
+	Proof    string
+	Boundary string
 }
 
 // Exit codes of `roar enqueue` beyond 0 and 2.

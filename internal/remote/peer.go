@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -242,4 +243,12 @@ func encodedSize(files map[string][]byte) int64 {
 		n += int64(base64.StdEncoding.EncodedLen(len(b)))
 	}
 	return n
+}
+
+// ErrCapacity means the receiver explicitly refused storage for lack of room.
+var ErrCapacity = errors.New("remote_capacity")
+
+func capacity(err error) bool {
+	var re *rexctl.Error
+	return errors.As(err, &re) && (re.Code == "capacity" || (re.Code == "refused" && strings.HasPrefix(re.Message, "limit_exceeded:")))
 }

@@ -2,6 +2,8 @@
 
 Owner: Viz. Updated: 2026-11-02. Status: built on `main` and installed as a service on Stiletto, Baroni and Colonelk on 2026-11-02; all three `roar-relay` sessions are retired; not ratified. When it is installed, these sections replace the parts of [SPEC.md](SPEC.md) that they name.
 
+Outgoing messages and attachments are durable in the sender's `outbox/` before transmission. Capacity refusals remain queued for automatic retry. The daemon resumes this queue after restart. Forwarded records track receiver status without sending the message again. Closed-pane failures remain `undeliverable` and retain their contents. See [Durable outgoing delivery](SPEC.md#durable-outgoing-delivery).
+
 ## Problem and solution
 
 Roar needs two things that a plain command cannot give it.
@@ -117,7 +119,7 @@ roard offers these client actions. Their names start with `roar.`, because Rex r
 2. It calls `roar.subscribe` with the message ID. This comes first, so no change can fall between enqueue and subscribe. A new ID answers with no record.
 3. If the envelope and its files fit in one part, it calls `roar.enqueue`. Otherwise it uploads, as below, then calls `roar.upload.commit`.
 4. A worker checks the digest, stores the message, and runs one delivery pass. roard publishes each committed change to the subscription, with a revision that only grows.
-5. The sender prints the first settled result: `read`, `submitted`, `accepted`, `unknown`, `refused`, `expired`, or `queued` with a hold reason once the first delivery pass has finished. `accepted` is printed as `accepted`, never as `read`.
+5. The sender prints the first settled result: `read`, `submitted`, `accepted`, `unknown`, `refused`, `undeliverable`, `expired`, or `queued` with a hold reason once the first delivery pass has finished. `accepted` is printed as `accepted`, never as `read`.
 6. If nothing settles within `sender.print_deadline` (15 seconds by default), it prints the latest record it has. That is not a failure, and the sender never sends the message again because of it.
 
 The receiver dedupes by message ID. A second enqueue or commit of a stored ID returns the stored record. It also makes sure the watcher covers that message, which `roar enqueue` does not do today.

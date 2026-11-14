@@ -3,11 +3,13 @@ package cli
 import (
 	"cmp"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"strings"
 
 	"github.com/vizkid/roar/internal/envelope"
+	"github.com/vizkid/roar/internal/outbox"
 	"github.com/vizkid/roar/internal/remote"
 	"github.com/vizkid/roar/internal/store"
 )
@@ -46,9 +48,22 @@ func cmdStatus(ctx context.Context, env Env, args []string) error {
 			ids = append(ids, e.ID)
 		}
 	}
+	outgoing, err := outbox.Open(st)
+	if err != nil {
+		return err
+	}
 	rows := make([]statusRow, 0, len(ids))
 	for _, id := range ids {
-		rows = append(rows, statusOf(st, id))
+		row := statusOf(st, id)
+		if row.State == "not_found" {
+			if m, err := outgoing.Get(id); err == nil {
+				row = statusOf(outgoing, id)
+				if m.Record.State == store.Written {
+					row.State, row.Detail = "queued", "outgoing_transfer"
+				}
+			}
+		}
+		rows = append(rows, row)
 	}
 	fillRemote(ctx, env, st, rows)
 	if *asJSON {
@@ -83,7 +98,7 @@ func cmdStatus(ctx context.Context, env Env, args []string) error {
 func fillRemote(ctx context.Context, env Env, st *store.Store, rows []statusRow) {
 	byServer := map[string][]int{}
 	for i, r := range rows {
-		if r.State != "not_found" {
+		if r.State != "not_found" && r.State != "forwarded" && r.State != "unknown" {
 			continue
 		}
 		e, err := st.SentRecord(r.ID)
@@ -130,7 +145,7 @@ func statusOf(st *store.Store, id string) statusRow {
 	if to == "" {
 		to = m.Envelope.To.Block
 	}
-	return statusRow{ID: id, To: to, State: string(r.State), Detail: detail, Proof: r.Proof, Boundary: r.Boundary}
+	return statusRow{ID: id, To: to, State: string(r.DeliveryState()), Detail: detail, Proof: r.Proof, Boundary: r.Boundary}
 }
 
 func cmdWithdraw(ctx context.Context, env Env, args []string) error {
@@ -149,7 +164,13 @@ func cmdWithdraw(ctx context.Context, env Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := st.Withdraw(pos[0], me.Block, env.Now()); err != nil {
+	err = st.Withdraw(pos[0], me.Block, env.Now())
+	if errors.Is(err, store.ErrNotFound) {
+		if outgoing, openErr := outbox.Open(st); openErr == nil {
+			err = outgoing.Withdraw(pos[0], me.Block, env.Now())
+		}
+	}
+	if err != nil {
 		return fmt.Errorf("refused: %v", err)
 	}
 	return nil
@@ -171,6 +192,11 @@ func cmdResolve(ctx context.Context, env Env, args []string) error {
 		return err
 	}
 	c, err := st.Claim(pos[0])
+	if errors.Is(err, store.ErrNotFound) {
+		if outgoing, openErr := outbox.Open(st); openErr == nil {
+			c, err = outgoing.Claim(pos[0])
+		}
+	}
 	if err != nil {
 		return fmt.Errorf("refused: %v", err)
 	}
