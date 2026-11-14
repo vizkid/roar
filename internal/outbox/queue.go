@@ -52,11 +52,21 @@ func (q *Queue) Attempt(ctx context.Context, id string) (remote.Result, error) {
 	if result.Reason == "" {
 		result.Reason = m.Record.Reason
 	}
-	if m.Record.State != store.Queued && m.Record.State != store.Written && m.Record.State != store.Forwarded {
+	if m.Record.State != store.Queued && m.Record.State != store.Written && m.Record.State != store.Forwarded && m.Record.State != store.Unknown {
 		return result, nil
 	}
 	if q.Now().Before(m.Record.NextAttempt) {
 		return result, nil
+	}
+	if m.Record.State == store.Unknown {
+		r, err := q.Status(ctx, m.Envelope)
+		if err != nil {
+			return result, err
+		}
+		if r.State != "missing" && r.State != "unknown" {
+			return r, q.observe(c, r)
+		}
+		return result, c.Move(store.Unknown, q.Now(), func(r *store.Record) { r.NextAttempt = q.Now().Add(q.Delay(0)) })
 	}
 	if m.Record.State == store.Written || m.Record.State == store.Forwarded {
 		r, err := q.Status(ctx, m.Envelope)
@@ -116,7 +126,7 @@ func (q *Queue) Drain(ctx context.Context, logf func(string, ...any)) {
 	sem := make(chan struct{}, 4)
 	var wg sync.WaitGroup
 	for _, m := range msgs {
-		if m.Record.State != store.Queued && m.Record.State != store.Written && m.Record.State != store.Forwarded {
+		if m.Record.State != store.Queued && m.Record.State != store.Written && m.Record.State != store.Forwarded && m.Record.State != store.Unknown {
 			continue
 		}
 		if q.Now().Before(m.Record.NextAttempt) {

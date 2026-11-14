@@ -131,6 +131,8 @@ func TestUncertainSendIsRetainedWithoutAutomaticReplay(t *testing.T) {
 	q := Queue{Store: st, Now: func() time.Time { return now }, Delay: func(int) time.Duration { return 0 }, Send: func(context.Context, envelope.Envelope, map[string][]byte) (remote.Result, error) {
 		sends++
 		return remote.Result{}, remote.ErrUnknown
+	}, Status: func(context.Context, envelope.Envelope) (remote.Result, error) {
+		return remote.Result{ID: e.ID, State: "missing"}, nil
 	}}
 	q.Put(e, nil)
 	r, err := q.Attempt(t.Context(), e.ID)
@@ -142,5 +144,33 @@ func TestUncertainSendIsRetainedWithoutAutomaticReplay(t *testing.T) {
 	m, err := st.Get(e.ID)
 	if err != nil || m.Record.State != store.Unknown || sends != 1 {
 		t.Fatalf("uncertain message lost/replayed: %+v %v sends %d", m.Record, err, sends)
+	}
+}
+
+func TestLostReplyRecoversLateReceiptAndReleasesCapacity(t *testing.T) {
+	parent, _ := store.Open(t.TempDir())
+	st, _ := Open(parent)
+	st.Limits.Messages = 1
+	now := time.Now()
+	sends := 0
+	remoteState := "missing"
+	e := envelope.Envelope{ID: envelope.NewID(now), Kind: envelope.Inform, Text: "lost reply", From: envelope.Address{HostID: "a", Block: "block:a"}, To: envelope.Address{HostID: "b", Block: "block:b"}}
+	q := Queue{Store: st, Now: func() time.Time { return now }, Delay: func(int) time.Duration { return 0 }, Send: func(context.Context, envelope.Envelope, map[string][]byte) (remote.Result, error) {
+		sends++
+		return remote.Result{}, remote.ErrUnknown
+	}, Status: func(context.Context, envelope.Envelope) (remote.Result, error) {
+		return remote.Result{ID: e.ID, State: remoteState, Proof: "provider_receipt"}, nil
+	}}
+	q.Put(e, nil)
+	q.Attempt(t.Context(), e.ID)
+	remoteState = "read"
+	q.Drain(t.Context(), t.Logf)
+	m, _ := st.Get(e.ID)
+	if m.Record.State != store.Read || m.Record.Proof != "provider_receipt" || sends != 1 {
+		t.Fatalf("late receipt %+v sends %d", m.Record, sends)
+	}
+	e.ID = envelope.NewID(now)
+	if err := q.Put(e, nil); err != nil {
+		t.Fatalf("receipt failed to release sender capacity: %v", err)
 	}
 }

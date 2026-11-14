@@ -106,7 +106,7 @@ func TestTransitions(t *testing.T) {
 		Written:    {Accepted, Read, Submitted, Forwarded, Queued, Unknown, Expired, Undeliverable},
 		Accepted:   {Read, Queued, Expired, Undeliverable},
 		Submitting: {Submitted, Unknown},
-		Unknown:    {Read, Queued},
+		Unknown:    {Read, Submitted, Forwarded, Undeliverable, Queued},
 		Forwarded:  {Read, Submitted, Undeliverable, Unknown},
 	}
 	all := []State{Queued, Written, Accepted, Read, Submitting, Submitted, Unknown, Expired, Undeliverable, Forwarded}

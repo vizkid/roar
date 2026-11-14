@@ -137,7 +137,7 @@ Before sending to another host, save the immutable envelope and attachments in t
 
 A confirmed remote acceptance changes the outgoing record to `forwarded`. Check receiver status until delivery or a permanent failure. Forwarded records are never transmitted again. Confirmed closed-pane failures become `undeliverable` and retain their bodies and attachments. `roar status` reports the failure; `roar read <id>` reads the retained message. A replacement pane requires a new, explicit destination.
 
-A send interrupted during transmission first checks the receiver after restart. A recorded receipt settles the outgoing record. Missing receipt evidence leaves it `unknown`; automatic delivery never repeats an uncertain attempt. Permanent refusals remain `undeliverable`. `roar withdraw` can cancel a queued outgoing message. `roar resolve` can settle an outgoing `unknown` after an operator checks delivery.
+A send interrupted during transmission first checks the receiver after restart. A recorded receipt settles the outgoing record. Missing receipt evidence leaves it `unknown`; automatic delivery never repeats an uncertain attempt. The daemon checks uncertain records for late receipts and releases sender capacity when delivery is confirmed. Permanent refusals remain `undeliverable`. `roar withdraw` can cancel a queued outgoing message. `roar resolve` can settle an outgoing `unknown` after an operator checks delivery.
 
 ## Attachments
 

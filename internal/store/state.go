@@ -23,8 +23,8 @@ var moves = map[State][]State{
 	Written:    {Accepted, Read, Submitted, Forwarded, Queued, Unknown, Expired, Undeliverable},
 	Accepted:   {Read, Queued, Expired, Undeliverable},
 	Submitting: {Submitted, Unknown},
-	// Only an operator's `roar resolve` leaves Unknown.
-	Unknown:   {Read, Queued},
+	// Receipts settle Unknown; only an operator requeues it.
+	Unknown:   {Read, Submitted, Forwarded, Undeliverable, Queued},
 	Forwarded: {Read, Submitted, Undeliverable, Unknown},
 }
 
