@@ -63,6 +63,9 @@ func (c *Claim) Move(to State, now time.Time, edit func(*Record)) error {
 		return err
 	}
 	c.msg.Record = r
+	if to == Queued && from != Queued {
+		c.store.markQueued(c.msg.Envelope.To.Block)
+	}
 	c.store.notify(c.msg.Envelope.ID)
 	return nil
 }

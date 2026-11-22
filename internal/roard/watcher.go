@@ -3,6 +3,9 @@ package roard
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -85,6 +88,12 @@ func (w *watcher) loop() {
 			if !ok {
 				return
 			}
+			var pathErr *os.PathError
+			if errors.As(err, &pathErr) && os.IsNotExist(err) && filepath.Dir(pathErr.Path) == w.d.Store.NotifyDir() {
+				// A drained mark can disappear before kqueue stats it.
+				w.wake()
+				continue
+			}
 			w.d.logf("store watch: %v; reconciling", err) // an overflow may have lost marks
 			w.reconcile()
 		case <-w.kick:
@@ -163,7 +172,13 @@ func (w *watcher) drain() {
 			continue
 		}
 		w.subs.publish(m)
-		blocks[m.Envelope.To.Block] = true
+		block := m.Envelope.To.Block
+		w.mu.Lock()
+		tracked := w.pending[block] || w.gaps[block]
+		w.mu.Unlock()
+		if m.Record.State == store.Queued || tracked {
+			blocks[block] = true
+		}
 	}
 	for b := range blocks {
 		w.cover(b)

@@ -136,6 +136,7 @@ func (s *Store) PutWithFiles(e envelope.Envelope, now time.Time, files map[strin
 	if err := os.Symlink(filepath.Join("..", "box", e.To.Block, e.ID), link); err != nil && !os.IsExist(err) {
 		return false, err
 	}
+	s.markQueued(e.To.Block)
 	s.notify(e.ID)
 	return false, nil
 }

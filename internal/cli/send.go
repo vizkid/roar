@@ -83,7 +83,7 @@ func cmdSend(ctx context.Context, env Env, args []string) error {
 	if err := e.Validate(); err != nil {
 		return err
 	}
-	st.Prune(now)
+	st.PruneIfDue(now)
 
 	if to.HostID != from.HostID {
 		r, err := queueOutgoing(ctx, env, st, e, files)

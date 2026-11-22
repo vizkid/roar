@@ -12,6 +12,36 @@ import (
 // can still find its original: store.retention's default.
 const DefaultRetention = 7 * 24 * time.Hour
 
+// PruneIfDue shares one retention sweep across concurrent senders.
+func (s *Store) PruneIfDue(now time.Time) error {
+	stamp := filepath.Join(s.root, "prune.last")
+	recent := func() bool {
+		info, err := os.Stat(stamp)
+		return err == nil && now.Sub(info.ModTime()) < time.Minute
+	}
+	if recent() {
+		return nil
+	}
+	lock, err := tryLock(filepath.Join(s.root, "prune.lock"))
+	if errors.Is(err, ErrBusy) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer unlock(lock)
+	if recent() {
+		return nil
+	}
+	if err := s.Prune(now); err != nil {
+		return err
+	}
+	if err := os.WriteFile(stamp, nil, 0600); err != nil {
+		return err
+	}
+	return os.Chtimes(stamp, now, now)
+}
+
 // Prune removes finished messages older than s.Retention, and their sent
 // records. Unread messages are never pruned.
 func (s *Store) Prune(now time.Time) error {

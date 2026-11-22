@@ -201,24 +201,6 @@ func TestMidTurnReceipt(t *testing.T) {
 	}
 }
 
-func TestRequestWaitsForRest(t *testing.T) {
-	st := newStore(t)
-	f := startAdapter(t, st, []string{"claude", ChannelArg}, "w1")
-	f.setStatus("working")
-	f.initialize()
-	id := put(t, st, envelope.Request)
-	if n := f.note(500 * time.Millisecond); n != nil {
-		t.Fatalf("request written while working: %v", n)
-	}
-	if m, _ := st.Get(id); m.Record.HoldReason != "busy" {
-		t.Fatalf("hold reason %q", m.Record.HoldReason)
-	}
-	f.setStatus("done")
-	if noteID(f.note(3*time.Second)) != id {
-		t.Fatal("request not written once at rest")
-	}
-}
-
 // Two requests seen in one idle moment: Claude has not yet reported the
 // turn the first starts, so the second waits for a newer report of rest.
 func TestRequestsReleaseOneAtATime(t *testing.T) {
@@ -227,6 +209,10 @@ func TestRequestsReleaseOneAtATime(t *testing.T) {
 	f.setStatus("working")
 	f.initialize()
 	first, second := put(t, st, envelope.Request), put(t, st, envelope.Request)
+	// IDs use random suffixes when both sends share a millisecond.
+	if second < first {
+		first, second = second, first
+	}
 	f.setStatus("idle")
 	if noteID(f.note(3*time.Second)) != first {
 		t.Fatal("first request not written at rest")

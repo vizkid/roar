@@ -110,6 +110,9 @@ func startOutgoing(ctx context.Context, env Env, st *store.Store, settings func(
 	go func() {
 		defer close(done)
 		for {
+			if err := q.Store.PruneIfDue(env.Now()); err != nil {
+				logf("outbox prune: %v", err)
+			}
 			q.Drain(work, logf)
 			timer := time.NewTimer(settings().Duration("outbox.poll"))
 			select {

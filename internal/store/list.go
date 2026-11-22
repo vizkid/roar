@@ -31,6 +31,42 @@ func (s *Store) Unfinished(block string) ([]Message, error) {
 	return s.where(filepath.Join(s.root, "box", block, "*"), func(r Record) bool { return !r.State.Final() })
 }
 
+// InboxStamp identifies the latest queue change and the inbox directory.
+type InboxStamp struct {
+	queue, directory os.FileInfo
+}
+
+func (stamp InboxStamp) Equal(other InboxStamp) bool {
+	same := func(a, b os.FileInfo) bool {
+		if a == nil || b == nil {
+			return a == nil && b == nil
+		}
+		return os.SameFile(a, b) && a.ModTime().Equal(b.ModTime())
+	}
+	return same(stamp.queue, other.queue) && same(stamp.directory, other.directory)
+}
+
+// InboxStamp reads the queue marker and also detects inserts by older builds.
+func (s *Store) InboxStamp(block string) (InboxStamp, error) {
+	if err := safeName(block); err != nil {
+		return InboxStamp{}, err
+	}
+	queue, err := os.Stat(s.queueMarker(block))
+	if err != nil && !os.IsNotExist(err) {
+		return InboxStamp{}, err
+	}
+	dir, err := os.Stat(filepath.Join(s.root, "box", block))
+	if err != nil && !os.IsNotExist(err) {
+		return InboxStamp{}, err
+	}
+	return InboxStamp{queue: queue, directory: dir}, nil
+}
+
+// UnfinishedAll lists work without loading envelopes for finished messages.
+func (s *Store) UnfinishedAll() ([]Message, error) {
+	return s.allWhere(func(r Record) bool { return !r.State.Final() })
+}
+
 // allWhere lists every stored message whose record keep accepts.
 func (s *Store) allWhere(keep func(Record) bool) ([]Message, error) {
 	return s.where(filepath.Join(s.root, "box", "*", "*"), keep)

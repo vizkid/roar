@@ -16,13 +16,16 @@ import (
 // deliverer writes queued messages as channel notifications and turns
 // transcript records into receipts.
 type deliverer struct {
-	cfg     Config
-	w       *writer
-	path    string
-	offset  int64
-	partial []byte
-	removed map[string]time.Time // remove records still inside the grace period
-	request time.Time            // when the last request was written
+	cfg          Config
+	w            *writer
+	path         string
+	offset       int64
+	partial      []byte
+	removed      map[string]time.Time // remove records still inside the grace period
+	inboxChanged store.InboxStamp
+	inboxScanned time.Time
+	queued       []store.Message
+	request      time.Time // when the last request was written
 }
 
 func newDeliverer(cfg Config, w *writer) *deliverer {
@@ -61,14 +64,25 @@ func (d *deliverer) recover() {
 }
 
 func (d *deliverer) deliver(ctx context.Context) {
-	msgs, err := d.cfg.Store.Unfinished(d.cfg.Block)
-	if err != nil {
-		return
-	}
-	for _, m := range msgs {
-		if m.Record.State != store.Queued {
-			continue
+	changed, err := d.cfg.Store.InboxStamp(d.cfg.Block)
+	now := d.cfg.Now()
+	// Rescan occasionally for requeues made by older Roar builds or a
+	// process that stopped before it could update the queue marker.
+	if err != nil || d.inboxScanned.IsZero() || !changed.Equal(d.inboxChanged) || now.Sub(d.inboxScanned) >= 30*time.Second {
+		msgs, err := d.cfg.Store.Unfinished(d.cfg.Block)
+		if err != nil {
+			return
 		}
+		d.inboxChanged, d.inboxScanned = changed, now
+		d.queued = d.queued[:0]
+		for _, m := range msgs {
+			if m.Record.State == store.Queued {
+				d.queued = append(d.queued, m)
+			}
+		}
+	}
+	pending := d.queued[:0]
+	for _, m := range d.queued {
 		if m.Envelope.Kind == envelope.Request {
 			// A request that lands mid-turn reaches the model as untrusted
 			// information, so wait until Claude is at rest. Rest seen before
@@ -77,45 +91,64 @@ func (d *deliverer) deliver(ctx context.Context) {
 			st, err := d.cfg.AgentStatus(ctx)
 			fresh := !st.At.Before(d.request) || d.cfg.Now().Sub(d.request) > RequestGap
 			if err != nil || (st.State != "idle" && st.State != "done") || !fresh {
-				d.hold(m, "busy")
+				if d.hold(m, "busy") {
+					m.Record.HoldReason = "busy"
+					pending = append(pending, m)
+				}
 				continue
 			}
 			d.request = d.cfg.Now()
 		}
-		d.write(m)
+		if !d.write(m) {
+			pending = append(pending, m)
+		}
 	}
+	clear(d.queued[len(pending):])
+	d.queued = pending
 }
 
-func (d *deliverer) hold(m store.Message, reason string) {
+func (d *deliverer) hold(m store.Message, reason string) bool {
 	if m.Record.HoldReason == reason {
-		return
+		return true
 	}
-	d.move(m.Envelope.ID, store.Queued, func(r *store.Record) { r.HoldReason = reason })
-}
-
-func (d *deliverer) write(m store.Message) {
 	c, err := d.cfg.Store.Claim(m.Envelope.ID)
 	if err != nil {
-		return
+		return !errors.Is(err, store.ErrNotFound)
 	}
 	defer c.Release()
 	if c.Message().Record.State != store.Queued {
-		return
+		return false
+	}
+	if err := c.Move(store.Queued, d.cfg.Now(), func(r *store.Record) { r.HoldReason = reason }); err != nil {
+		fmt.Fprintf(d.cfg.Log, "roar mcp: %v\n", err)
+	}
+	return true
+}
+
+func (d *deliverer) write(m store.Message) bool {
+	c, err := d.cfg.Store.Claim(m.Envelope.ID)
+	if err != nil {
+		return errors.Is(err, store.ErrNotFound)
+	}
+	defer c.Release()
+	if c.Message().Record.State != store.Queued {
+		return true
 	}
 	e := c.Message().Envelope
 	line, err := notification(c.Message().Render(), map[string]string{"id": e.ID, "sender": envelope.Sanitize(e.From.Label)})
 	if err != nil {
 		fmt.Fprintf(d.cfg.Log, "roar mcp: %s: %v\n", e.ID, err)
-		return
+		return false
 	}
 	// Record the write first: a crash after the write must not look queued.
 	now := d.cfg.Now()
 	if err := c.Move(store.Written, now, func(r *store.Record) { r.Writer, r.WrittenAt = d.cfg.Writer, now }); err != nil {
-		return
+		return false
 	}
 	if err := d.w.line(line); err != nil {
 		fmt.Fprintf(d.cfg.Log, "roar mcp: writing %s: %v\n", e.ID, err)
 	}
+	return true
 }
 
 // scan reads new transcript lines. A changed path (after /clear) starts the

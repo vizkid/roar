@@ -24,6 +24,23 @@ func (s *Store) notify(id string) {
 	}
 }
 
+func (s *Store) queueMarker(block string) string {
+	return filepath.Join(s.root, "panes", block+".queued")
+}
+
+// markQueued replaces the marker so rapid writes still change its identity.
+func (s *Store) markQueued(block string) {
+	path := s.queueMarker(block)
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".queued-*")
+	if err != nil {
+		return
+	}
+	tmp.Close()
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		os.Remove(tmp.Name())
+	}
+}
+
 // TakeNotified lists the changed messages and clears their marks. A mark is
 // removed before the caller reads the record, so a change made after the
 // removal leaves a new mark and is never lost.

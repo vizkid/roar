@@ -179,11 +179,11 @@ The `ids/` link is written after the rename into `box/`. A crash between the two
 | Claim for delivery | Hold the message's `flock` for the whole attempt. Another deliverer that finds the lock held skips the message. |
 | Is a native adapter live? | Try a non-blocking `flock` on `adapters/<block>.lock`. If it succeeds, no adapter holds it; release at once. The kernel releases the lock when an adapter dies, so a crash never leaves a stale claim. |
 | Is a watcher live? | The watcher holds `watch.lock` for as long as it runs. Commands test it with a non-blocking `flock`, as for adapters. |
-| Wake an adapter | Adapters poll their `box/<block>/` directory every 250 ms. A directory read is cheap, and polling needs no platform file watcher. |
+| Wake an adapter | Adapters check the queue marker and inbox directory every 250 ms. A change triggers a scan. A full scan every 30 seconds covers any missed changes. |
 
 Messages for a confirmed closed pane become `undeliverable` with `recipient_closed`; this does not claim receipt. A complete Rex pane inventory is required. Failed inventory reads preserve all messages. Messages updated during the inventory stay intact. Cleanup runs when roard reconciles and before refusing a send at capacity. Uncertain attempts remain unresolved.
 
-Retention: unread messages are never pruned. Undeliverable messages and legacy closed-pane failures retain their bodies and attachments until explicitly removed. Read, submitted, and withdrawn messages are kept 7 days (`store.retention`), so a late reply can still find its original. Pruning runs during `roar send` and `roar enqueue`.
+Retention: unread messages are never pruned. Undeliverable messages and legacy closed-pane failures retain their bodies and attachments until explicitly removed. Read, submitted, and withdrawn messages are kept 7 days (`store.retention`), so a late reply can still find its original. Send and receive paths share at most one retention sweep per minute per store.
 
 Limits: 256 KiB per message body, 16 MiB of attachments per message, and for unread messages 2 MiB of bodies per recipient, 16 MiB of bodies per host, 256 MiB of attachments per host, and 1,000 messages per host. The unread limits are the defaults of `store.unread_per_recipient`, `store.unread_per_host`, `store.files_per_host` and `store.unread_messages`. A receiver at capacity refuses storage. The sender retains the message as `queued remote_capacity` and retries automatically. The outgoing store has the same configured limits; exhaustion there refuses a new send before acceptance. Two simultaneous sends can both pass: the limits stop runaway senders, not same-user attackers.
 

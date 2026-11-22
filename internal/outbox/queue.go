@@ -118,7 +118,7 @@ func (q *Queue) Attempt(ctx context.Context, id string) (remote.Result, error) {
 
 // Drain resumes durable work, including sends interrupted by process exit.
 func (q *Queue) Drain(ctx context.Context, logf func(string, ...any)) {
-	msgs, err := q.Store.All()
+	msgs, err := q.Store.UnfinishedAll()
 	if err != nil {
 		logf("outbox: %v", err)
 		return
@@ -146,7 +146,6 @@ func (q *Queue) Drain(ctx context.Context, logf func(string, ...any)) {
 		})
 	}
 	wg.Wait()
-	q.Store.Prune(q.Now())
 }
 
 func (q *Queue) observe(c *store.Claim, result remote.Result) error {

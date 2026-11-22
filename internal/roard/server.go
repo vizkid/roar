@@ -234,7 +234,7 @@ func (s *server) store(job string, raw []byte, files map[string][]byte) Result {
 		return Result{Job: job, Error: refused("wrong_host: the message is for host %s, this is %s", e.To.HostID, s.d.HostID)}
 	}
 	now := time.Now()
-	s.d.Store.Prune(now)
+	s.d.Store.PruneIfDue(now)
 	dup, err := s.d.Store.PutWithFiles(e, now, files)
 	if errors.Is(err, store.ErrLimit) && s.d.ExpireClosed != nil {
 		if cleanupErr := s.d.ExpireClosed(s.ctx); cleanupErr != nil {

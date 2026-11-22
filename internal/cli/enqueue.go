@@ -71,7 +71,7 @@ func cmdEnqueue(ctx context.Context, env Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	st.Prune(env.Now())
+	st.PruneIfDue(env.Now())
 	dup, err := st.PutWithFiles(e, env.Now(), p.Files)
 	if err != nil {
 		return err
