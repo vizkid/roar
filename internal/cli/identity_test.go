@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vizkid/rexkit/rex"
 	"github.com/vizkid/rexkit/rextest"
 	"github.com/vizkid/roar/internal/store"
 )
@@ -96,5 +97,26 @@ func TestCodexThreadIdentity(t *testing.T) {
 	// An older message proves nothing: the pane may have moved on with /new.
 	if code, _, errs = h.runAs(daemon("T6"), "send", other.label, "hi"); code != 2 {
 		t.Fatalf("stale proof accepted: %d %q", code, errs)
+	}
+}
+
+func TestInheritedPaneWithoutSession(t *testing.T) {
+	h := newHarness(t)
+	p := h.pane("blockonly")
+	h.rex.Env = append(rex.WithoutPane(os.Environ()), "REX_BLOCK="+p.block)
+	for _, block := range []string{p.block, "block:other", ""} {
+		env := Env{Rex: h.rex, Getenv: func(key string) string {
+			if key == "REX_BLOCK" {
+				return block
+			}
+			return ""
+		}}
+		want := ""
+		if block == p.block {
+			want = p.session
+		}
+		if s, b := inheritedPane(t.Context(), env); s != want || b != block {
+			t.Errorf("block %q got (%q, %q), want (%q, %q)", block, s, b, want, block)
+		}
 	}
 }

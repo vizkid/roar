@@ -21,7 +21,7 @@ func cmdMCP(ctx context.Context, env Env, _ []string) error {
 		return err
 	}
 	rc := localRex(env)
-	session, block := env.Getenv("REX_SESSION"), env.Getenv("REX_BLOCK")
+	session, block := inheritedPane(ctx, env)
 	configDir := env.Getenv("CLAUDE_CONFIG_DIR")
 	if configDir == "" {
 		configDir = filepath.Join(env.Getenv("HOME"), ".claude")
