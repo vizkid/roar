@@ -32,7 +32,7 @@ func (s *Store) BindAgy(block string, b AgyBinding) error {
 	if err := writeJSON(s.agyPath(block), b); err != nil {
 		return err
 	}
-	s.wakeBlock(block)
+	s.WakeBlock(block)
 	return nil
 }
 
@@ -111,9 +111,9 @@ func (s *Store) PruneAgy() {
 	}
 }
 
-// wakeBlock notifies roard about queued messages waiting on block, so a
-// newly bound agy pane delivers waiting messages without waiting for a sweep.
-func (s *Store) wakeBlock(block string) {
+// WakeBlock notifies roard about queued messages waiting on block, so a
+// newly bound or newly idle agy pane delivers without waiting for a sweep.
+func (s *Store) WakeBlock(block string) {
 	msgs, err := s.Unfinished(block)
 	if err != nil {
 		return

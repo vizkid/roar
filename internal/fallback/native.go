@@ -29,10 +29,12 @@ func (d *Deliverer) codex(ctx context.Context, c *store.Claim) (bool, error) {
 	return codex.Deliver(ctx, c, b, writer, d.Now)
 }
 
-// agy delivers to a bound Antigravity pane when both Rex and agy's local API
-// report the conversation idle. Mid-turn messages hold so agy's PreInvocation
-// and PostInvocation hooks inject them safely without colliding with prompts.
-// Antigravity never falls back to terminal typing.
+// agy delivers to a bound Antigravity pane when Rex does not report a modal
+// and agy's local API reports the conversation idle. Mid-turn messages hold
+// so agy's PreInvocation and PostInvocation hooks inject them safely without
+// colliding with prompts. Rex status alone cannot rule out idle, because agy
+// stays "working" while background timers or tasks run. Antigravity never
+// falls back to terminal typing.
 func (d *Deliverer) agy(ctx context.Context, c *store.Claim) (bool, error) {
 	to := c.Message().Envelope.To
 	b, ok := d.Store.AgyBinding(to.Block)
@@ -65,11 +67,7 @@ func (d *Deliverer) agy(ctx context.Context, c *store.Claim) (bool, error) {
 		return true, err
 	}
 	switch st.State {
-	case "idle", "done":
-	case "working":
-		// Hooks deliver mid-turn; roard wakes when Rex reports done/idle.
-		_, err := d.hold(c, "busy")
-		return true, err
+	case "idle", "done", "working":
 	default:
 		// A message sent behind a permission prompt or question could collide.
 		_, err := d.hold(c, "modal")
@@ -96,7 +94,8 @@ func (d *Deliverer) agy(ctx context.Context, c *store.Claim) (bool, error) {
 		_, err := d.hold(c, "cancelling")
 		return true, err
 	default:
-		// Rex already reported rest, so use agy_running (not busy) to keep gap retries active.
+		// Use agy_running (not busy) so roard's gap timer still rechecks when
+		// a background task keeps Rex program_status stuck on working.
 		_, err := d.hold(c, "agy_running")
 		return true, err
 	}

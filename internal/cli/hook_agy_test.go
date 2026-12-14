@@ -142,12 +142,17 @@ touch "$OUT.step3"
 		t.Fatalf("post output = %+v", post)
 	}
 
-	// Simulate Stop firing without e2 ever reaching transcript -> e2 returns to queued.
-	// Then SessionStart on new root C2 updates the pane's binding in place.
+	// Simulate Stop firing without e2 ever reaching transcript -> e2 returns to queued
+	// and Stop wakes roard for the pane. Clear earlier notify marks first.
+	_, _ = st.TakeNotified()
 	os.WriteFile(out+".go3", nil, 0o600)
 	waitFile(t, out+".step3")
 	if m, _ := st.Get(e2.ID); m.Record.State != store.Queued || m.Record.Writer != "" {
 		t.Fatalf("e2 after stop without receipt = %+v", m.Record)
+	}
+	ids, err := st.TakeNotified()
+	if err != nil || !strings.Contains(strings.Join(ids, ","), e2.ID) {
+		t.Fatalf("notify marks after stop = %v (%v), want %s", ids, err, e2.ID)
 	}
 	if b, ok := st.AgyBinding(p.block); !ok || b.Conversation != "C2" {
 		t.Fatalf("binding after /new switch = %+v (%v), want C2", b, ok)

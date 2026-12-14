@@ -114,6 +114,10 @@ func handleHookAgy(ctx context.Context, env Env, in agyHookInput) agyHookOutput 
 	}
 	writer := fmt.Sprintf("agy-hook:%d:%s", pid, in.ConversationID)
 	reconcileAgyHook(st, block, writer, in.TranscriptPath, in.HookEventName == "Stop", env.Now)
+	if in.HookEventName == "Stop" {
+		st.WakeBlock(block)
+		return noop
+	}
 	if in.HookEventName != "PreInvocation" && in.HookEventName != "PostInvocation" {
 		return noop
 	}

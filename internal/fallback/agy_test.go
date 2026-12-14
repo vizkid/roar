@@ -74,9 +74,28 @@ func TestAgyWorkingHoldsForHooks(t *testing.T) {
 	a, _ := f.agyPane("C1", "T1", 0)
 	a.Control("working")
 	e := f.queue(a.Session, a.Block, "hello")
-	want(t, f.attempt(e.ID), store.Queued, "busy")
+	want(t, f.attempt(e.ID), store.Queued, "agy_running")
 	if got := a.Submitted(); len(got) != 0 {
 		t.Fatalf("delivered mid-turn instead of holding for hooks: %q", agenttest.Joined(got))
+	}
+}
+
+// Background timers keep Rex program_status on working even while GetConversation
+// reports RUN_STATE_IDLE. Roar delivers natively in that state.
+func TestAgyWorkingWithIdleRunStateDelivers(t *testing.T) {
+	f := setup(t)
+	a, api := f.agyPane("C1", "T1", 0)
+	a.Control("working")
+	if err := os.WriteFile(filepath.Join(api, "run_state"), []byte("RUN_STATE_IDLE"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := f.queue(a.Session, a.Block, "hello")
+	want(t, f.attempt(e.ID), store.Read, "")
+	if got := received(a, 1); len(got) != 1 || got[0] != e.Render() {
+		t.Fatalf("agy received %q, want %q", agenttest.Joined(got), e.Render())
+	}
+	if r := f.record(e.ID); r.Proof != "agy_send_message" || r.Boundary != "turn" {
+		t.Fatalf("record %+v", r)
 	}
 }
 

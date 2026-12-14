@@ -225,8 +225,8 @@ Status alone cannot prove an empty composer. A typed draft leaves the status `id
 | --- | --- |
 | A native adapter holds `adapters/<block>.lock` | Native. Only the adapter delivers. |
 | The pane has a live [Codex binding](#binding-1) and its thread is loaded on the Codex daemon | Native, by whichever command holds the message lock |
-| The pane has a live [Antigravity binding](#binding-2) and both Rex and `GetConversation` report the root conversation idle | Native via `agy agentapi send-message`, by whichever command holds the message lock |
-| The pane has a live [Antigravity binding](#binding-2) and is mid-turn | Held as `busy`; delivered by `roar hook agy` on `PreInvocation` or `PostInvocation` |
+| The pane has a live [Antigravity binding](#binding-2), Rex reports no modal (`idle`, `done`, or `working`), and `GetConversation` reports `RUN_STATE_IDLE` | Native via `agy agentapi send-message`, by whichever command holds the message lock |
+| The pane has a live [Antigravity binding](#binding-2) and `GetConversation` reports the conversation running | Held as `agy_running`; delivered by `roar hook agy` on `PreInvocation` or `PostInvocation`, or by `roard` once idle |
 | The pane runs Antigravity without a live binding | Held as `unbound_agy`. Antigravity never uses typed fallback. |
 | No native adapter, and the readiness proof says empty (Claude or Codex at rest, or Codex mid-turn) | Fallback, by whichever `roar send`, `roar enqueue`, or `roar deliver` holds the message lock |
 | No native adapter, and the proof says busy, draft, modal, or unknown | Hold, and start the [watcher](#the-watcher) if none runs. It retries when the pane comes to rest. |
@@ -511,8 +511,8 @@ Antigravity CLI (`agy`) runs a local HTTP agent API on `127.0.0.1` (`Conversatio
 
 Roar combines both paths and never uses typed terminal fallback for `agy`:
 
-- **Idle (bound):** `roar send` and `roard` confirm idle state with Rex and `GetConversation`, then deliver via `agy agentapi send-message`.
-- **Working (bound):** `roard` holds the message as `busy`. `roar hook agy` injects it on `PreInvocation` or `PostInvocation` (`terminationBehavior: "force_continue"`), only for the pane's root conversation.
+- **Idle (bound):** `roar send` and `roard` confirm no modal in Rex (`idle`, `done`, or `working`) and `RUN_STATE_IDLE` from `GetConversation`, then deliver via `agy agentapi send-message`. Rex `working` still checks `GetConversation` because `agy` keeps Rex status at `working` while background timers or tasks run.
+- **Working (bound):** `roard` holds the message as `agy_running` (keeping gap retries active). `roar hook agy` injects it on `PreInvocation` or `PostInvocation` (`terminationBehavior: "force_continue"`), only for the pane's root conversation, and wakes `roard` on `Stop`.
 - **Unbound:** `roard` holds the message as `unbound_agy`.
 
 ### Binding
@@ -542,8 +542,8 @@ Roar combines both paths and never uses typed terminal fallback for `agy`:
 **Idle delivery** runs in whichever command holds the message lock, after the Codex check and before fallback:
 
 1. Without a live binding for a live `agy` pane, hold as `unbound_agy`. A dead binding (different PID or exited `agy`) is deleted first.
-2. Check Rex program status. `working` holds as `busy` so hooks deliver mid-turn. Any non-rest state (such as `blocked`) holds as `modal`. Missing or stale status holds as `no_status` or `stale_status`.
-3. Call `ConversationService/GetConversation`. `RUN_STATE_CANCELLING` holds as `cancelling`; any non-`RUN_STATE_IDLE` state holds as `agy_running`. `Unauthenticated` deletes the binding and holds as `agy_token_stale`. `NotFound` or an unreachable API keeps the binding and holds as `agy_conversation_missing` or `agy_api_unreachable`.
+2. Check Rex program status. `idle`, `done`, and `working` proceed to `GetConversation` (`agy` keeps Rex status at `working` while background timers or tasks run). Any other state (such as `blocked`) holds as `modal`. Missing or stale status holds as `no_status` or `stale_status`.
+3. Call `ConversationService/GetConversation`. `RUN_STATE_CANCELLING` holds as `cancelling`; any other non-`RUN_STATE_IDLE` state holds as `agy_running` so `roard`'s gap timer stays active. `Unauthenticated` deletes the binding and holds as `agy_token_stale`. `NotFound` or an unreachable API keeps the binding and holds as `agy_conversation_missing` or `agy_api_unreachable`.
 4. Move the message to `written` with writer `agy:<pid>:<start>`.
 5. Run `<exe> agentapi send-message <conversation> <rendered message>` with only the binding's address and token added to the environment, for at most 15 seconds.
 
@@ -558,7 +558,7 @@ Roar combines both paths and never uses typed terminal fallback for `agy`:
 **Mid-turn hook delivery** runs in `roar hook agy`:
 
 1. Verify `REX_SESSION`, `REX_BLOCK`, foreground `agy`, and pane ancestry, and ensure `conversationId` matches the bound root conversation.
-2. Reconcile any `written` message with writer `agy-hook:<pid>:<conversation>` against `transcriptPath`: if a `USER_INPUT` record carries `[roar <id> `, move it to `read` (`proof: agy_hook`, `boundary: mid_turn`). On `Stop`, if absent from a readable transcript, return it to `queued`.
+2. Reconcile any `written` message with writer `agy-hook:<pid>:<conversation>` against `transcriptPath`: if a `USER_INPUT` record carries `[roar <id> `, move it to `read` (`proof: agy_hook`, `boundary: mid_turn`). On `Stop`, if absent from a readable transcript, return it to `queued`, then wake `roard` for any queued message on the block.
 3. On `PreInvocation` or `PostInvocation`, take the pane lock, verify no `agy-hook:` message is still awaiting transcript confirmation, claim the oldest `queued` message, move it to `written`, and return `{"injectSteps":[{"userMessage":"<rendered>"}]}` (with `"terminationBehavior":"force_continue"` on `PostInvocation`).
 4. Always emit valid JSON (`{"decision":"allow"}` on `Stop`, `{}` otherwise) and exit 0.
 
@@ -738,8 +738,8 @@ These drive the tests. Each one is covered; the test names are listed after the 
 31. An ambiguous pane list names each candidate's agent.
 33. Antigravity CLI is an agent: `agy@session` names its pane, an empty `>` composer at rest is empty (also with nothing after the marker), a draft waits, and a working agy waits for typed delivery. The `>` marker counts only for agy. A permission prompt reports `blocked` and waits.
 34. `roar bind agy` in an agy pane validates the conversation through `GetConversation`, resolves a subagent to its `rootConversationId`, writes a 0600 binding, prints `bound <block>`, and never prints the token. Outside agy, or with an inherited pane, it binds nothing and exits 2. Any `roar` command run with `ANTIGRAVITY_CONVERSATION_ID` binds silently.
-35. With a live binding, an idle agy receives messages through `agentapi send-message` as `read` (`agy_send_message`, `turn`) only when both Rex and `GetConversation` report idle. Working panes hold as `busy` for hooks; modals, cancelling, and transient rejections hold without deleting the binding; stale tokens unbind and hold; garbled replies leave `unknown`. Unbound agy panes hold as `unbound_agy` and never use typed fallback.
-42. `roar hook agy` injects a one-time bind reminder on unbound `SessionStart` (skipping `/roar-bind`), ignores subagents, follows root conversation switches, injects queued messages on `PreInvocation` and `PostInvocation` (`force_continue`), confirms receipt from `transcriptPath`, and returns unconfirmed writes to `queued` on `Stop`. `roar setup` installs the native Antigravity plugin and writes the `antigravity` block in `tools.d/roar.json`.
+35. With a live binding, an idle agy receives messages through `agentapi send-message` as `read` (`agy_send_message`, `turn`) when Rex reports no modal (`idle`, `done`, or `working`) and `GetConversation` reports `RUN_STATE_IDLE`. Running conversations hold as `agy_running` for hooks and gap retries; modals, cancelling, and transient rejections hold without deleting the binding; stale tokens unbind and hold; garbled replies leave `unknown`. Unbound agy panes hold as `unbound_agy` and never use typed fallback.
+42. `roar hook agy` injects a one-time bind reminder on unbound `SessionStart` (skipping `/roar-bind`), ignores subagents, follows root conversation switches, injects queued messages on `PreInvocation` and `PostInvocation` (`force_continue`), confirms receipt from `transcriptPath`, and on `Stop` returns unconfirmed writes to `queued` and wakes `roard`. `roar setup` installs the native Antigravity plugin and writes the `antigravity` block in `tools.d/roar.json`.
 36. A paste whose text has a paragraph break is recognised in a working Codex composer and reaches `submitted` with `rex_steer`. A transcript row that shows an earlier message never counts as our paste.
 37. A watcher whose binary was replaced restarts with the new binary. A rename and a rewrite in place both count; a missing file does not.
 38. A message's record lists each change of state or hold reason, and keeps the last 32.
@@ -781,7 +781,7 @@ These drive the tests. Each one is covered; the test names are listed after the 
 | 32 | `TestComposerStates`, `TestDrafted`, `TestDevinPlaceholderColour`, `TestAgentNames`, `TestResolveDevinHint`, `TestSubmitsIntoEmptyComposer`, `TestSteersIntoBusyAgent` |
 | 33 | `TestComposerStates`, `TestDrafted`, `TestAgyMarkerOnlyForAgy`, `TestAgentNames`, `TestResolveAgyHint`, `TestSubmitsIntoEmptyComposer`, `TestHoldsWhileBusyOrModal` |
 | 34 | `TestBindAgyOwnPane`, `TestBindAgySubagentBindsRoot`, `TestAgyCommandBindsSilently`, `TestBindAgyRefusesOutsideAgy`, `TestBindAgyIgnoresInheritedPane`, `TestBindingKeepsTokenPrivate` |
-| 35 | `TestAgyIdleIsTurn`, `TestAgyWorkingHoldsForHooks`, `TestAgyRunStateGatesIdleDelivery`, `TestAgyModalHolds`, `TestAgyBadTokenUnbindsAndHolds`, `TestAgyTransientRejectAndNotFoundKeepBinding`, `TestAgyGarbledIsUnknown`, `TestAgyDeadBindingDeletedAndHoldsUnbound`, `TestAgyUnboundNeverTypes`, `TestPruneAgyDropsExited`, `TestCrashedAgyWriterSettlesToUnknown`, `TestAgyHookWriterSettlesOnlyWhenPIDExits` |
+| 35 | `TestAgyIdleIsTurn`, `TestAgyWorkingHoldsForHooks`, `TestAgyWorkingWithIdleRunStateDelivers`, `TestAgyRunStateGatesIdleDelivery`, `TestAgyModalHolds`, `TestAgyBadTokenUnbindsAndHolds`, `TestAgyTransientRejectAndNotFoundKeepBinding`, `TestAgyGarbledIsUnknown`, `TestAgyDeadBindingDeletedAndHoldsUnbound`, `TestAgyUnboundNeverTypes`, `TestPruneAgyDropsExited`, `TestCrashedAgyWriterSettlesToUnknown`, `TestAgyHookWriterSettlesOnlyWhenPIDExits` |
 | 42 | `TestGetConversationAndReachable`, `TestSetupAgyPlugin`, `TestSetupAgyLeavesOperatorPluginUntouched`, `TestHookAgyOutsideOrInheritedPaneIsNoop`, `TestHookAgyUnboundPromptsOnceAndSkipsBindSkill`, `TestHookAgyDeliversReconcilesSubagentsAndConversationSwitch` |
 | 36 | `TestSteersMessageWithBlankLine`, `TestHoldsNeedsOwnHeader`, `TestHoldsScrolledComposer`, `TestHoldsStopsAtTranscript`, `TestSteersScrolledComposer`, `TestPasteNotSeenLeavesUnknown`, `TestLiveCodexMidTurnLongPaste` |
 | 37 | `TestBinaryReplaced` |
