@@ -50,13 +50,13 @@ Implementation language: Go.
 | `roar resolve <id> --read\|--requeue` | Settles an `unknown` message after the operator checked the conversation. | 0, 2 |
 | `roar ready <target>` | Prints the fallback readiness verdict for a pane. It takes the same targets as `roar send`, host prefix included. | 0 empty, 1 wait, 2 refuse |
 | `roar deliver [target...] [--watch [--until-idle]]` | Runs fallback delivery for queued messages whose recipients have no native adapter. `--watch` follows `rex events` and retries on status changes. `--until-idle` exits once nothing is held; Roar starts it itself. | 0, 2 |
-| `roar panes [host] [--all]` | Lists every Rex pane on this host, or on the named host. Shows separate host, session, tab, and block labels. `--all` includes stored hosts and reports failed hosts on stderr while retaining available results. Also shows its agent, the delivery path Roar would use now (`channel`, `codex_native`, `agy_native`, `typed`, or `none`), the readiness verdict, and how many messages wait there. A note says why a native path is not in use, for example `channel_flag_missing` or `no_codex_daemon`. | 0, 2 |
+| `roar panes [host] [--all]` | Lists every Rex pane on this host, or on the named host. Shows separate host, session, tab, and block labels. `--all` includes stored hosts and reports failed hosts on stderr while retaining available results. Also shows its agent, the delivery path Roar would use now (`channel`, `codex_native`, `agy_native`, `typed`, `hold`, or `none`), the readiness verdict, and how many messages wait there. A note says why a native path is not in use, for example `channel_flag_missing`, `no_codex_daemon`, or `unbound_agy`. | 0, 2 |
 | `roar enqueue --sha256 <digest>` | Plumbing for cross-host sends: reads a forwarded envelope from stdin, stores it, then runs one delivery pass. | 0 stored or duplicate, 2 refused, 6 digest mismatch |
-| `roar setup` | Adds Roar to every Claude and Codex config root on this host. See [Setup](#setup). Safe to run again. | 0, 2 |
+| `roar setup` | Adds Roar to every Claude, Codex, and Antigravity config root on this host. See [Setup](#setup). Safe to run again. | 0, 2 |
 | `roar install [--binary <path>] <host>` | Copies this binary, or the one `--binary` names, to another Rex host's `~/.local/bin`, then runs `roar setup` there. | 0, 2 |
 | `roar mcp` | Claude adapter. Claude starts it; operators never run it. | |
-| `roar hook codex` | Codex `SessionStart` hook. Records which thread the pane shows. Codex runs it; operators never do. | always 0 |
-| `roar bind agy` | Run by an Antigravity agent in its own pane. Records the session's conversation and its local agent API credentials, so Roar can deliver natively. Any other `roar` command agy runs refreshes the binding too. See [Antigravity adapter](#antigravity-adapter). | 0 bound, 2 refused |
+| `roar hook codex\|agy` | Codex `SessionStart` hook, or Antigravity `SessionStart` / `PreInvocation` / `PostInvocation` / `Stop` hook. Agents run it; operators never do. | always 0 |
+| `roar bind agy` | Run by an Antigravity agent in its own pane. Records the root conversation and its local agent API credentials, so Roar can deliver natively. Any other `roar` command agy runs refreshes the binding too. See [Antigravity adapter](#antigravity-adapter). | 0 bound, 2 refused |
 
 `-h` or `--help` after any command prints the usage and exits 0. It is never read as a target or host.
 
@@ -225,7 +225,9 @@ Status alone cannot prove an empty composer. A typed draft leaves the status `id
 | --- | --- |
 | A native adapter holds `adapters/<block>.lock` | Native. Only the adapter delivers. |
 | The pane has a live [Codex binding](#binding-1) and its thread is loaded on the Codex daemon | Native, by whichever command holds the message lock |
-| The pane has a live [Antigravity binding](#binding-2) and agy reports `idle`, `done` or `working` | Native, by whichever command holds the message lock |
+| The pane has a live [Antigravity binding](#binding-2) and both Rex and `GetConversation` report the root conversation idle | Native via `agy agentapi send-message`, by whichever command holds the message lock |
+| The pane has a live [Antigravity binding](#binding-2) and is mid-turn | Held as `busy`; delivered by `roar hook agy` on `PreInvocation` or `PostInvocation` |
+| The pane runs Antigravity without a live binding | Held as `unbound_agy`. Antigravity never uses typed fallback. |
 | No native adapter, and the readiness proof says empty (Claude or Codex at rest, or Codex mid-turn) | Fallback, by whichever `roar send`, `roar enqueue`, or `roar deliver` holds the message lock |
 | No native adapter, and the proof says busy, draft, modal, or unknown | Hold, and start the [watcher](#the-watcher) if none runs. It retries when the pane comes to rest. |
 | The pane runs something that is not an agent, such as a shell | Hold with `wrong_program`. Roar never types into it; an agent may start there later, and a person can still read the message with `roar inbox`. |
@@ -290,6 +292,8 @@ Each `read` records its proof and its boundary.
 | `claude_transcript` | `turn` (the message started a turn) or `mid_turn` (Claude absorbed it inside a running turn) |
 | `codex_turn_start` | `turn` |
 | `codex_turn_steer` | `mid_turn` |
+| `agy_send_message` | `turn` |
+| `agy_hook` | `mid_turn` |
 | `marked` | None. The recipient ran `roar read --mark`. |
 
 The boundary matters. Claude shows a mid-turn message to the model as untrusted information, not as an instruction.
@@ -323,6 +327,7 @@ A `submitting` message whose lock is free belongs to a deliverer that died. Any 
 | --- | --- | --- |
 | Claude | `~/.claude` if it exists, `$CLAUDE_CONFIG_DIR`, and every `~/.claude-*` directory that holds `.claude.json` | The skill. A user-scope MCP server `roar` that runs `<roar> mcp`, added with `claude mcp add-json --scope user`. |
 | Codex | `~/.codex` if it exists, `$CODEX_HOME`, and every `~/.codex-*` directory that holds `config.toml` | The skill. One `SessionStart` group in `hooks.json` that runs `<roar> hook codex`. |
+| Antigravity | `~/.gemini` if it exists (or when `agy` is installed) and `$ANTIGRAVITY_GEMINI_DIR` | A native plugin at `<root>/config/plugins/roar/` with `plugin.json`, `hooks.json` (`<roar> hook agy` on `SessionStart`, `PreInvocation`, `PostInvocation`, and `Stop`), `skills/roar/SKILL.md`, and `skills/roar-bind/SKILL.md`. |
 
 - `<roar>` is the absolute path of the running binary, so agents need no `PATH` entry for it.
 - Setup reads the current config first and changes only what differs. A second run prints `ok` for each root.
@@ -331,14 +336,15 @@ A `submitting` message whose lock is free belongs to a deliverer that died. Any 
 - For `~/.claude`, setup runs `claude mcp` without `CLAUDE_CONFIG_DIR`, so the server lands in `~/.claude.json`. For any other root it sets `CLAUDE_CONFIG_DIR`.
 - A root that fails prints one line on stderr. Setup continues with the next root and exits 2 at the end.
 
-Two steps stay with the operator, because each one is a consent the provider asks for:
+Three steps stay with the operator, because each one is a consent the provider asks for:
 
 | Step | Why Roar cannot do it |
 | --- | --- |
 | Start Claude with `--dangerously-load-development-channels server:roar`, for example in the shell function that already starts `claude` | Claude loads channels only from the launch flag. No setting turns one on. |
 | Run `/hooks` once in each Codex home and trust the Roar hook | Codex trust-gates new hooks. Writing the trust entry would bypass that gate. |
+| Allow `command(roar bind agy)` and `command(roar send)` in each Antigravity home's `.gemini/antigravity-cli/settings.json` | Antigravity runs shell commands in its sandbox by default, and sandboxed commands cannot reach the Roar store or Rex. Roar does not edit permission settings. |
 
-Without either step, the pane still gets messages through [fallback](#fallback-through-rex).
+Without those steps, Claude and Codex panes still get messages through [fallback](#fallback-through-rex), and Antigravity panes hold messages until bound.
 
 Setup also writes `~/.config/burns/tools.d/roar.json`, mode 0644, for [Burns](../../burns/docs/SPEC.md), which wires each account's tools at home setup and at launch. The file names what Roar needs in every account:
 
@@ -350,6 +356,10 @@ Setup also writes `~/.config/burns/tools.d/roar.json`, mode 0644, for [Burns](..
   },
   "codex": {
     "hooks": [{"event": "SessionStart", "command": "<roar> hook codex", "timeout": 5}]
+  },
+  "antigravity": {
+    "plugin_dir": "<home>/.gemini/config/plugins/roar",
+    "init_prompt": "/roar-bind"
   }
 }
 ```
@@ -368,7 +378,7 @@ A Codex thread is on its home's app-server daemon, as [native delivery](#deliver
 | --- | --- |
 | Answering a message that just arrived | The skill. Its description names the `[roar <id> from ...]` header as its trigger. |
 | Sending on the agent's own initiative ("tell api-work the schema merged") | The skill: targets, `--request`, `--file`, `roar ready`, `roar status`. |
-| Native delivery to Antigravity | The skill asks an Antigravity agent to run `roar bind agy` once per session. Antigravity reads skills from the directories in `~/.gemini/config/skills.json`; setup does not write them. |
+| Native delivery to Antigravity | `roar setup` installs a native plugin at `~/.gemini/config/plugins/roar/` with the `roar` and `roar-bind` skills and `roar hook agy`. Burns copies the plugin into each isolated Antigravity account home and starts bare Rex panes with `-i /roar-bind`. |
 
 The skill is one `SKILL.md`, embedded in the binary. Both tools read the same format.
 
@@ -495,50 +505,64 @@ Codex delivery runs in whichever command holds the message lock: `roar send`, `r
 
 ## Antigravity adapter
 
-### Why the agent API
+### Why the agent API and hooks
 
-Antigravity CLI (`agy`) runs a local agent API on `127.0.0.1`. `agy agentapi send-message <conversation> <text>` sends text into a conversation. The model sees the text directly: an idle session starts a turn, and a busy one takes it into the running turn (Evidence).
-The command needs two values that exist only inside the running agy process: `ANTIGRAVITY_LS_ADDRESS` (`localhost:<port>`) and `ANTIGRAVITY_CSRF_TOKEN`. agy gives them, with `ANTIGRAVITY_CONVERSATION_ID`, only to commands its own model runs. They are not in the agy process's environment or arguments, and hooks and MCP servers do not get them. Without them the call fails with `ANTIGRAVITY_LS_ADDRESS is not set` or `missing CSRF token`.
-So the binding comes from a `roar` command agy runs, the way a daemon-backed Codex is bound by its own `roar` calls.
+Antigravity CLI (`agy`) runs a local HTTP agent API on `127.0.0.1` (`ConversationService/GetConversation`) and supports `agy agentapi send-message <conversation> <text>` to start a turn when idle. Both need `ANTIGRAVITY_LS_ADDRESS` and `ANTIGRAVITY_CSRF_TOKEN`, which `agy` passes only to shell commands its model runs. Hooks (`SessionStart`, `PreInvocation`, `PostInvocation`, `Stop`) run outside the sandbox as direct children of `agy`, inherit `REX_SESSION` and `REX_BLOCK`, and can inject `userMessage` steps mid-turn without colliding with permission prompts or `ask_question` modals.
+
+Roar combines both paths and never uses typed terminal fallback for `agy`:
+
+- **Idle (bound):** `roar send` and `roard` confirm idle state with Rex and `GetConversation`, then deliver via `agy agentapi send-message`.
+- **Working (bound):** `roard` holds the message as `busy`. `roar hook agy` injects it on `PreInvocation` or `PostInvocation` (`terminationBehavior: "force_continue"`), only for the pane's root conversation.
+- **Unbound:** `roard` holds the message as `unbound_agy`.
 
 ### Binding
 
-`roar bind agy` writes `agy/<block>.json` in the store, mode 0600. Every other `roar` command that finds `ANTIGRAVITY_CONVERSATION_ID` in its environment writes the same binding first, so a reply binds the pane without an extra step.
+`roar bind agy` writes `agy/<block>.json` in the store, mode 0600. Every other `roar` command that finds `ANTIGRAVITY_CONVERSATION_ID` in its environment refreshes the same binding silently.
 
 | Field | Value |
 | --- | --- |
-| `conversation` | `ANTIGRAVITY_CONVERSATION_ID` |
+| `conversation` | The root conversation ID (resolved via `GetConversation` if called from a subagent) |
 | `address` | `ANTIGRAVITY_LS_ADDRESS` |
 | `token` | `ANTIGRAVITY_CSRF_TOKEN` |
 | `exe` | `ANTIGRAVITY_AGENTAPI_EXE`, else the pane's foreground path |
 | `session` | The pane's Rex session |
-| `pid` | The pane's foreground PID from Rex, which is agy |
+| `pid` | The pane's foreground PID from Rex, which is `agy` |
 | `at` | Write time |
 
-- It binds only when the pane's foreground process is agy and is an ancestor of the command, the same test as `roar hook codex`. An inherited `REX_BLOCK` binds nothing.
-- `roar bind agy` prints `bound <block>` and exits 0, or names the reason on stderr and exits 2. The implicit binding is silent and never fails the command it rides on.
-- The token lets its holder drive the session, so it stays on the agy's own host. The address listens only on `127.0.0.1`, so a copy elsewhere could not reach it, and every delivery to the pane already runs on that host (`roar enqueue` forwards cross-host sends there). Roar never prints the token, never forwards it, and deletes the binding when its agy process is gone.
-- The [agent skill](#agent-skill) asks an Antigravity agent to run `roar bind agy` once per session. agy asks its user to approve the command the first time.
-
-A binding is live while Rex reports the same foreground PID for the block, that process has not exited, and it runs agy. A binding that is not live, or whose pane is gone, is deleted at the next attempt. Every delivery pass (`roar send`, `roar deliver`, and each watcher sweep) also deletes bindings whose PID no longer runs on this host, so a dead token does not stay on disk when no message goes to its pane again.
+- It binds only when the pane's foreground process is `agy` and is an ancestor of the command. An inherited `REX_BLOCK` binds nothing.
+- It calls `ConversationService/GetConversation` to check `metadata.parentConversationId`. A subagent binds `metadata.rootConversationId` instead of its own conversation ID.
+- `roar bind agy` prints `bound <block>` and exits 0, or names the reason on stderr and exits 2. Writing a binding wakes `roard` for queued messages on that block.
+- For Burns-launched Rex panes with a saved login, `smithers launch` copies the Roar plugin into the account home and starts bare launches with `-i /roar-bind`, so the pane binds on startup.
+- For plain `agy` launched outside Burns, `roar hook agy` injects a one-time `systemMessage` on the first unbound `SessionStart` (skipped if the prompt is `/roar-bind`), asking the model to run `roar bind agy` with `BypassSandbox: true`.
+- When a bound `agy` switches root conversations (`/new`, `/clear`, `/resume`, `/fork`), `roar hook agy` checks `GetConversation` and updates `conversation` in `agy/<block>.json` in place while ignoring subagents (`parentConversationId != ""`).
+- The token stays on the `agy` host in a 0600 file, is never printed or forwarded, and is deleted when the `agy` process exits or rejects it with `Unauthenticated`.
 
 ### Delivery and receipt
 
-Antigravity delivery runs in the command that holds the message lock, after the Codex check and before typing.
+**Idle delivery** runs in whichever command holds the message lock, after the Codex check and before fallback:
 
-1. Without a live binding, skip to the fallback.
-2. Read the pane's program status. `idle` and `done` mean boundary `turn`; `working` means `mid_turn`. Any other state, such as a permission prompt (`blocked`), holds the message with that state's proof reason. Sending then could land behind the prompt.
-3. Move the message to `written` with writer `agy:<pid>:<start>`.
-4. Run `<exe> agentapi send-message <conversation> <rendered message>` with only the binding's address and token added to the environment, for at most 15 seconds.
+1. Without a live binding for a live `agy` pane, hold as `unbound_agy`. A dead binding (different PID or exited `agy`) is deleted first.
+2. Check Rex program status. `working` holds as `busy` so hooks deliver mid-turn. Any non-rest state (such as `blocked`) holds as `modal`. Missing or stale status holds as `no_status` or `stale_status`.
+3. Call `ConversationService/GetConversation`. `RUN_STATE_CANCELLING` holds as `cancelling`; any non-`RUN_STATE_IDLE` state holds as `agy_running`. `Unauthenticated` deletes the binding and holds as `agy_token_stale`. `NotFound` or an unreachable API keeps the binding and holds as `agy_conversation_missing` or `agy_api_unreachable`.
+4. Move the message to `written` with writer `agy:<pid>:<start>`.
+5. Run `<exe> agentapi send-message <conversation> <rendered message>` with only the binding's address and token added to the environment, for at most 15 seconds.
 
 | Result | Means |
 | --- | --- |
-| JSON with `response.sendMessage` | `read`, proof `agy_send_message`, the boundary from step 2 |
-| JSON with `error` and no `sendMessage` | Not delivered. Delete the binding, return the message to `queued`, and go on to the fallback in the same attempt. A stale token gives `Unauthenticated`. |
-| agy cannot start, such as a missing binary | Not delivered: `queued` with reason `agy_start: ...`, then the fallback. |
-| A timeout, a crash, or output that is not JSON | `unknown` with reason `agy_timeout`, `agy_reply_unreadable` or `agy_failed: ...`. The call may have reached agy. |
+| JSON with `response.sendMessage` | `read`, proof `agy_send_message`, boundary `turn` |
+| JSON `error` with `Unauthenticated` | Delete binding; return message to `queued` with hold `agy_token_stale` |
+| JSON `error` with `NotFound` | Keep binding; return message to `queued` with hold `agy_conversation_missing` |
+| Other JSON `error` or start failure | Keep binding; return message to `queued` with hold `agy_rejected` |
+| Timeout, crash, or non-JSON output | `unknown` with reason `agy_timeout`, `agy_reply_unreadable`, or `agy_failed: ...` |
 
-A message left `written` by an `agy:` writer whose claim is free becomes `unknown` with reason `interrupted_while_writing`, as for Codex.
+**Mid-turn hook delivery** runs in `roar hook agy`:
+
+1. Verify `REX_SESSION`, `REX_BLOCK`, foreground `agy`, and pane ancestry, and ensure `conversationId` matches the bound root conversation.
+2. Reconcile any `written` message with writer `agy-hook:<pid>:<conversation>` against `transcriptPath`: if a `USER_INPUT` record carries `[roar <id> `, move it to `read` (`proof: agy_hook`, `boundary: mid_turn`). On `Stop`, if absent from a readable transcript, return it to `queued`.
+3. On `PreInvocation` or `PostInvocation`, take the pane lock, verify no `agy-hook:` message is still awaiting transcript confirmation, claim the oldest `queued` message, move it to `written`, and return `{"injectSteps":[{"userMessage":"<rendered>"}]}` (with `"terminationBehavior":"force_continue"` on `PostInvocation`).
+4. Always emit valid JSON (`{"decision":"allow"}` on `Stop`, `{}` otherwise) and exit 0.
+
+A message left `written` by an `agy:` writer whose claim is free becomes `unknown` (`interrupted_while_writing`). A message left `written` by an `agy-hook:<pid>:<conv>` writer stays in flight while `<pid>` is alive so hooks confirm it, and becomes `unknown` (`interrupted_while_writing`) if `<pid>` exits.
 
 ## Fallback through Rex
 
@@ -713,8 +737,9 @@ These drive the tests. Each one is covered; the test names are listed after the 
 30. An unknown host prefix that contains a dot is used as the endpoint.
 31. An ambiguous pane list names each candidate's agent.
 33. Antigravity CLI is an agent: `agy@session` names its pane, an empty `>` composer at rest is empty (also with nothing after the marker), a draft waits, and a working agy waits for typed delivery. The `>` marker counts only for agy. A permission prompt reports `blocked` and waits.
-34. `roar bind agy` in an agy pane writes a 0600 binding with the conversation, address and token, prints `bound <block>`, and never prints the token. Outside agy, or with an inherited pane, it binds nothing and exits 2. Any `roar` command run with `ANTIGRAVITY_CONVERSATION_ID` binds silently.
-35. With a live binding, a message reaches agy through `agentapi send-message` as `read` with proof `agy_send_message`, boundary `turn` at rest and `mid_turn` while working. A permission prompt holds it. A rejected call deletes the binding and falls back to typing in the same attempt. A timeout or garbled reply is `unknown`. A binding whose agy exited is deleted and unused, also when no message goes to its pane.
+34. `roar bind agy` in an agy pane validates the conversation through `GetConversation`, resolves a subagent to its `rootConversationId`, writes a 0600 binding, prints `bound <block>`, and never prints the token. Outside agy, or with an inherited pane, it binds nothing and exits 2. Any `roar` command run with `ANTIGRAVITY_CONVERSATION_ID` binds silently.
+35. With a live binding, an idle agy receives messages through `agentapi send-message` as `read` (`agy_send_message`, `turn`) only when both Rex and `GetConversation` report idle. Working panes hold as `busy` for hooks; modals, cancelling, and transient rejections hold without deleting the binding; stale tokens unbind and hold; garbled replies leave `unknown`. Unbound agy panes hold as `unbound_agy` and never use typed fallback.
+42. `roar hook agy` injects a one-time bind reminder on unbound `SessionStart` (skipping `/roar-bind`), ignores subagents, follows root conversation switches, injects queued messages on `PreInvocation` and `PostInvocation` (`force_continue`), confirms receipt from `transcriptPath`, and returns unconfirmed writes to `queued` on `Stop`. `roar setup` installs the native Antigravity plugin and writes the `antigravity` block in `tools.d/roar.json`.
 36. A paste whose text has a paragraph break is recognised in a working Codex composer and reaches `submitted` with `rex_steer`. A transcript row that shows an earlier message never counts as our paste.
 37. A watcher whose binary was replaced restarts with the new binary. A rename and a rewrite in place both count; a missing file does not.
 38. A message's record lists each change of state or hold reason, and keeps the last 32.
@@ -755,8 +780,9 @@ These drive the tests. Each one is covered; the test names are listed after the 
 | 31 | `TestAmbiguousListsAgents` |
 | 32 | `TestComposerStates`, `TestDrafted`, `TestDevinPlaceholderColour`, `TestAgentNames`, `TestResolveDevinHint`, `TestSubmitsIntoEmptyComposer`, `TestSteersIntoBusyAgent` |
 | 33 | `TestComposerStates`, `TestDrafted`, `TestAgyMarkerOnlyForAgy`, `TestAgentNames`, `TestResolveAgyHint`, `TestSubmitsIntoEmptyComposer`, `TestHoldsWhileBusyOrModal` |
-| 34 | `TestBindAgyOwnPane`, `TestAgyCommandBindsSilently`, `TestBindAgyRefusesOutsideAgy`, `TestBindAgyIgnoresInheritedPane`, `TestBindingKeepsTokenPrivate` |
-| 35 | `TestAgyIdleIsTurn`, `TestAgyBusyIsMidTurn`, `TestAgyModalHolds`, `TestAgyRejectedFallsBackToTyping`, `TestAgyGarbledIsUnknown`, `TestAgyDeadBindingDeleted`, `TestPruneAgyDropsExited`, `TestCrashedAgyWriterSettlesToUnknown`, `TestAgyUnboundWaitsWhileBusy`, plus the live run in Evidence |
+| 34 | `TestBindAgyOwnPane`, `TestBindAgySubagentBindsRoot`, `TestAgyCommandBindsSilently`, `TestBindAgyRefusesOutsideAgy`, `TestBindAgyIgnoresInheritedPane`, `TestBindingKeepsTokenPrivate` |
+| 35 | `TestAgyIdleIsTurn`, `TestAgyWorkingHoldsForHooks`, `TestAgyRunStateGatesIdleDelivery`, `TestAgyModalHolds`, `TestAgyBadTokenUnbindsAndHolds`, `TestAgyTransientRejectAndNotFoundKeepBinding`, `TestAgyGarbledIsUnknown`, `TestAgyDeadBindingDeletedAndHoldsUnbound`, `TestAgyUnboundNeverTypes`, `TestPruneAgyDropsExited`, `TestCrashedAgyWriterSettlesToUnknown`, `TestAgyHookWriterSettlesOnlyWhenPIDExits` |
+| 42 | `TestGetConversationAndReachable`, `TestSetupAgyPlugin`, `TestSetupAgyLeavesOperatorPluginUntouched`, `TestHookAgyOutsideOrInheritedPaneIsNoop`, `TestHookAgyUnboundPromptsOnceAndSkipsBindSkill`, `TestHookAgyDeliversReconcilesSubagentsAndConversationSwitch` |
 | 36 | `TestSteersMessageWithBlankLine`, `TestHoldsNeedsOwnHeader`, `TestHoldsScrolledComposer`, `TestHoldsStopsAtTranscript`, `TestSteersScrolledComposer`, `TestPasteNotSeenLeavesUnknown`, `TestLiveCodexMidTurnLongPaste` |
 | 37 | `TestBinaryReplaced` |
 | 38 | `TestHistoryKeepsEachReason`, `TestHistoryIsBounded` |

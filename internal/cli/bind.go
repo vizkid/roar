@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/vizkid/roar/internal/agy"
 	"github.com/vizkid/roar/internal/store"
 )
 
@@ -29,6 +30,7 @@ func cmdBind(ctx context.Context, env Env, args []string) error {
 
 // bindAgy writes the binding for the agy pane this command runs in. Every
 // command that agy runs carries the credentials, so self() calls it too.
+// When called from a subagent, it resolves and binds the root conversation.
 func bindAgy(ctx context.Context, env Env) (string, error) {
 	conv, addr, token := env.Getenv("ANTIGRAVITY_CONVERSATION_ID"), env.Getenv("ANTIGRAVITY_LS_ADDRESS"), env.Getenv("ANTIGRAVITY_CSRF_TOKEN")
 	if conv == "" || addr == "" || token == "" {
@@ -51,6 +53,16 @@ func bindAgy(ctx context.Context, env Env) (string, error) {
 	// REX_BLOCK can be inherited from whatever started this process.
 	if !ownPane(ctx, rc, session, block) {
 		return "", errors.New("inherited_pane: this command does not run under the pane's agy")
+	}
+	info, err := agy.GetConversation(ctx, addr, token, conv)
+	if err != nil {
+		return "", fmt.Errorf("agy_api: %w", err)
+	}
+	if info.ParentID != "" {
+		if info.RootID == "" {
+			return "", errors.New("subagent_conversation: cannot bind a subagent without a root conversation ID")
+		}
+		conv = info.RootID
 	}
 	exe := env.Getenv("ANTIGRAVITY_AGENTAPI_EXE")
 	if exe == "" {

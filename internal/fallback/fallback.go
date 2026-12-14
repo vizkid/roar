@@ -66,11 +66,14 @@ func (d *Deliverer) Attempt(ctx context.Context, id string) (Outcome, error) {
 	if handled, err := d.agy(ctx, c); handled || err != nil {
 		return outcome(c.Message()), err
 	}
-	r := ready.Probe(ctx, d.Rex, to.Session, to.Block, 0)
+	r, p := ready.ProbeProcess(ctx, d.Rex, to.Session, to.Block, 0)
 	switch {
 	case r.Verdict == ready.Refuse && r.Reason == "dead_pane":
 		err := c.Move(store.Undeliverable, d.Now(), func(rec *store.Record) { rec.Reason = r.Reason })
 		return outcome(c.Message()), err
+	case p.LastExit == nil && p.Foreground != nil && p.Foreground.Agent() == "agy":
+		// Antigravity never uses typed fallback.
+		return d.hold(c, "unbound_agy")
 	case r.Verdict != ready.Empty:
 		// A pane running something else may start an agent later, and its
 		// user can still read the message with `roar inbox`.

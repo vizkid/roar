@@ -17,6 +17,11 @@ import (
 //go:embed SKILL.md
 var Content string
 
+// BindAgyContent is the SKILL.md for the /roar-bind Antigravity plugin skill.
+//
+//go:embed roar-bind.md
+var BindAgyContent string
+
 // marker identifies a SKILL.md Roar wrote and may therefore rewrite.
 const marker = "generated-by: roar"
 

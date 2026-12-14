@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -17,7 +18,11 @@ func (s *Store) PruneIfDue(now time.Time) error {
 	stamp := filepath.Join(s.root, "prune.last")
 	recent := func() bool {
 		info, err := os.Stat(stamp)
-		return err == nil && now.Sub(info.ModTime()) < time.Minute
+		if err != nil {
+			return false
+		}
+		age := now.Sub(info.ModTime())
+		return age >= 0 && age < time.Minute
 	}
 	if recent() {
 		return nil
@@ -129,6 +134,23 @@ func orphanReason(r Record) string {
 		return "interrupted_while_typing"
 	case r.State == Written && (strings.HasPrefix(r.Writer, "codex:") || strings.HasPrefix(r.Writer, "agy:")):
 		return "interrupted_while_writing"
+	case r.State == Written && strings.HasPrefix(r.Writer, "agy-hook:"):
+		if pid := agyHookPID(r.Writer); pid <= 0 || !alive(pid) {
+			return "interrupted_while_writing"
+		}
 	}
 	return ""
+}
+
+func agyHookPID(writer string) int {
+	rest, ok := strings.CutPrefix(writer, "agy-hook:")
+	if !ok {
+		return 0
+	}
+	raw, _, _ := strings.Cut(rest, ":")
+	pid, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0
+	}
+	return pid
 }

@@ -26,6 +26,7 @@ Roar never wraps an agent. `roar setup` puts it in each agent's default config, 
 | --- | --- | --- |
 | Claude | `~/.claude`, `~/.claude-*`, `$CLAUDE_CONFIG_DIR` | The `roar` skill, and a user-scope MCP server `roar` (`roar mcp`) |
 | Codex | `~/.codex`, `~/.codex-*`, `$CODEX_HOME` | The `roar` skill, and a `SessionStart` hook (`roar hook codex`) that records which thread each pane shows, for a Codex that runs in its own pane process |
+| Antigravity | `~/.gemini`, `$ANTIGRAVITY_GEMINI_DIR` | Native plugin at `<root>/config/plugins/roar/` with the `roar` and `roar-bind` skills and `roar hook agy` |
 
 Run it again after you move the binary. It changes only what differs.
 Two steps stay with you, because each one is a consent the agent asks for:
@@ -65,8 +66,9 @@ Where no label matches, a hint names the pane: the agent it runs (`codex@roar`, 
 | --- | --- |
 | Claude started with the `server:roar` channel flag | Native, with provider receipt (`read`) |
 | Codex in a home where the Roar hook is trusted | Native: a new turn when idle, a steer when busy (`read`) |
-| Antigravity CLI (`agy`) after it ran `roar bind agy` (or any `roar` command) | Native through `agy agentapi send-message`: a new turn when idle, joins the turn when busy (`read`). The session token stays in a 0600 file on that host. |
-| Any other Claude, or an unbound agy | Typed through Rex when the agent is at rest with an empty composer (`submitted`); otherwise held |
+| Antigravity CLI (`agy`) when bound | Native: `agy agentapi send-message` when idle (`turn`), and `roar hook agy` (`PreInvocation` / `PostInvocation`) mid-turn (`mid_turn`). The session token stays in a 0600 file on that host. |
+| Unbound Antigravity CLI (`agy`) | Held as `unbound_agy` until bound (no typed fallback) |
+| Any other Claude | Typed through Rex when the agent is at rest with an empty composer (`submitted`); otherwise held |
 | Any other Codex, or Devin CLI | Typed through Rex when the composer is empty (`submitted`). Mid-turn, Enter adds the message to the running turn (proof `rex_steer`). |
 | Anything else | Held; never typed into |
 

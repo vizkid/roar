@@ -69,14 +69,14 @@ const usage = `usage: roar <command> [args]
   ready <target>             is the pane's agent at rest with an empty composer? (exit 0 yes, 1 wait, 2 never)
   panes [host] [--all]       list Rex panes: agent, delivery path, readiness, queued messages
   deliver [target...] [--watch]   deliver held messages to panes that are ready
-  setup                      add Roar to every Claude and Codex config root in $HOME
+  setup                      add Roar to every Claude, Codex, and Antigravity config root in $HOME
   install [--binary <path>] <host-label>   copy this roar, or another platform's build, to
                              ~/.local/bin on another Rex host, then run setup there
   config [get|set|unset|profile|check] [--host <label>]   show or change timers, limits and backoff
   daemon                     roard: watch held messages and answer other hosts (the service manager runs it)
   enqueue --sha256 <digest>  receive a message from another host (older senders; Roar runs it itself)
   mcp                        the Claude adapter (Claude starts it; do not run it yourself)
-  hook codex                 the Codex SessionStart hook (Codex runs it; do not run it yourself)
+  hook codex|agy             the Codex or Antigravity hook (the agent runs it; do not run it yourself)
   bind agy                   in Antigravity: let Roar deliver to this session directly
   bind codex --thread <id> --pid <pid> [--codex-home <dir>]
                              record a daemon-backed Codex thread's pane (a launcher such as Burns runs it)

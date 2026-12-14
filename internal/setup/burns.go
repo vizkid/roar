@@ -19,6 +19,10 @@ type declaration struct {
 	Codex struct {
 		Hooks []codexHook `json:"hooks"`
 	} `json:"codex"`
+	Antigravity struct {
+		PluginDir  string `json:"plugin_dir"`
+		InitPrompt string `json:"init_prompt"`
+	} `json:"antigravity"`
 }
 
 type mcpServer struct {
@@ -40,6 +44,8 @@ func Burns(home, roar string) (string, error) {
 	d.Claude.ChannelServers = []string{"roar"}
 	d.Claude.MCP = []mcpServer{{Name: "roar", Command: roar, Args: []string{"mcp"}}}
 	d.Codex.Hooks = []codexHook{{Event: "SessionStart", Command: hookCommand(roar), Timeout: hookTimeout}}
+	d.Antigravity.PluginDir = AgyPluginDir(filepath.Join(home, ".gemini"))
+	d.Antigravity.InitPrompt = agyInitPrompt
 	b, err := json.MarshalIndent(d, "", "  ")
 	if err != nil {
 		return "", err

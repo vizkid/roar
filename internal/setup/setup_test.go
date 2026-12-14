@@ -40,16 +40,19 @@ func TestFindRoots(t *testing.T) {
 	mkdir(t, home, ".codex")
 	touch(t, home, ".codex-x", "config.toml")
 	mkdir(t, home, ".codex-y")
-	env := map[string]string{"CLAUDE_CONFIG_DIR": other, "CODEX_HOME": filepath.Join(home, ".codex-x")}
+	mkdir(t, home, ".gemini")
+	agyOther := t.TempDir()
+	env := map[string]string{"CLAUDE_CONFIG_DIR": other, "CODEX_HOME": filepath.Join(home, ".codex-x"), "ANTIGRAVITY_GEMINI_DIR": agyOther}
 	got := Find(home, func(k string) string { return env[k] })
 	want := Roots{
 		Claude: []string{filepath.Join(home, ".claude"), filepath.Join(home, ".claude-a"), other},
 		Codex:  []string{filepath.Join(home, ".codex"), filepath.Join(home, ".codex-x")},
+		Agy:    []string{filepath.Join(home, ".gemini"), agyOther},
 	}
-	if !slices.Equal(got.Claude, want.Claude) || !slices.Equal(got.Codex, want.Codex) {
+	if !slices.Equal(got.Claude, want.Claude) || !slices.Equal(got.Codex, want.Codex) || !slices.Equal(got.Agy, want.Agy) {
 		t.Fatalf("got %+v\nwant %+v", got, want)
 	}
-	if got := Find(t.TempDir(), func(string) string { return "" }); len(got.Claude)+len(got.Codex) != 0 {
+	if got := Find(t.TempDir(), func(string) string { return "" }); len(got.Claude)+len(got.Codex)+len(got.Agy) != 0 {
 		t.Fatalf("a bare home has roots: %+v", got)
 	}
 }

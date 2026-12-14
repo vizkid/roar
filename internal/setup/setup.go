@@ -16,16 +16,31 @@ import (
 )
 
 // Roots are the config roots setup changes.
-type Roots struct{ Claude, Codex []string }
+type Roots struct{ Claude, Codex, Agy []string }
 
-// Find returns the default roots (~/.claude, ~/.codex) when they exist,
-// every ~/.claude-* or ~/.codex-* directory that holds the agent's config
-// file, and the CLAUDE_CONFIG_DIR and CODEX_HOME overrides.
+// Find returns the default roots (~/.claude, ~/.codex, ~/.gemini) when they
+// exist, every ~/.claude-* or ~/.codex-* directory that holds the agent's
+// config file, and the CLAUDE_CONFIG_DIR, CODEX_HOME, and
+// ANTIGRAVITY_GEMINI_DIR overrides.
 func Find(home string, getenv func(string) string) Roots {
 	return Roots{
 		Claude: find(home, ".claude", ".claude.json", getenv("CLAUDE_CONFIG_DIR")),
 		Codex:  find(home, ".codex", "config.toml", getenv("CODEX_HOME")),
+		Agy:    findDirs(filepath.Join(home, ".gemini"), getenv("ANTIGRAVITY_GEMINI_DIR")),
 	}
+}
+
+func findDirs(paths ...string) []string {
+	var roots []string
+	for _, dir := range paths {
+		if dir == "" || slices.Contains(roots, dir) {
+			continue
+		}
+		if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
+			roots = append(roots, dir)
+		}
+	}
+	return roots
 }
 
 func find(home, base, marker, override string) []string {
@@ -67,6 +82,10 @@ func Run(out, errw io.Writer, home, roar string, roots Roots, cli ClaudeCLI) err
 	for _, r := range roots.Codex {
 		s, err := Codex(r, roar)
 		report("codex", r, s, err)
+	}
+	for _, r := range roots.Agy {
+		s, err := Agy(r, roar)
+		report("agy", r, s, err)
 	}
 	s, err := Burns(home, roar)
 	report("burns", "tools.d/roar.json", s, err)

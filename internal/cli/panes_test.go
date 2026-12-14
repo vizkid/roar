@@ -14,6 +14,7 @@ func TestPanesShowsDeliveryPaths(t *testing.T) {
 	sender, shell := h.pane("sender"), h.pane("shell")
 	a, codexPane := h.agent("codex")
 	_, claudePane := h.agent("claude")
+	agyAgent, agyPane := h.agent("agy")
 	h.send(sender, "send", shell.label, "hello")
 
 	st, _ := store.Open(h.home)
@@ -69,6 +70,28 @@ func TestPanesShowsDeliveryPaths(t *testing.T) {
 		t.Fatalf("codex note %q", r.Note)
 	}
 	check(claudePane, "claude", "channel", 0)
+	check(agyPane, "agy", "hold", 0)
+	if r := byBlock[agyPane.block]; r.Note != "unbound_agy" {
+		t.Fatalf("unbound agy note %q", r.Note)
+	}
+	agyProc, err := h.rex.Process(t.Context(), agyAgent.Session, agyAgent.Block)
+	if err != nil || agyProc.Foreground == nil {
+		t.Fatal(err)
+	}
+	addr := fakeAgyAPI(t)
+	if err := st.BindAgy(agyPane.block, store.AgyBinding{Conversation: "C1", Address: addr, Token: testAgyToken, PID: agyProc.Foreground.PID}); err != nil {
+		t.Fatal(err)
+	}
+	out2 := h.must(sender, "panes", "--json")
+	var rows2 []paneRow
+	if err := json.Unmarshal([]byte(out2), &rows2); err != nil {
+		t.Fatalf("%v: %s", err, out2)
+	}
+	for _, r := range rows2 {
+		if r.Block == agyPane.block && (r.Path != "agy_native" || r.Note != "") {
+			t.Fatalf("bound agy row %+v, want agy_native", r)
+		}
+	}
 	if r := byBlock[shell.block]; r.Ready != "refuse:wrong_program" {
 		t.Fatalf("shell ready %q", r.Ready)
 	}

@@ -3,6 +3,7 @@ package fallback
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,12 +12,21 @@ import (
 )
 
 // agyPane starts the test agent as agy with its fake agent API, and binds
-// the pane the way `roar bind agy` would, with the given token. The test
-// agent accepts token T1.
-func (f *fixture) agyPane(token string, pid int) (*agenttest.Agent, string) {
+// the pane the way `roar bind agy` would. The test agent accepts C1 with T1.
+func (f *fixture) agyPane(conv, token string, pid int) (*agenttest.Agent, string) {
 	f.t.Helper()
 	api := f.t.TempDir()
 	a := agenttest.Start(f.t, f.rex, f.bin, "agy", "TESTAGENT_API="+api)
+	var addr string
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if b, err := os.ReadFile(filepath.Join(api, "addr")); err == nil && strings.TrimSpace(string(b)) != "" {
+			addr = strings.TrimSpace(string(b))
+			break
+		}
+	}
+	if addr == "" {
+		f.t.Fatal("testagent agy API did not publish addr")
+	}
 	p, err := f.rex.Process(f.t.Context(), a.Session, a.Block)
 	if err != nil || p.Foreground == nil {
 		f.t.Fatal(err)
@@ -24,7 +34,7 @@ func (f *fixture) agyPane(token string, pid int) (*agenttest.Agent, string) {
 	if pid == 0 {
 		pid = p.Foreground.PID
 	}
-	b := store.AgyBinding{Conversation: "C1", Address: api, Token: token, Exe: filepath.Join(f.bin, "agy"), Session: a.Session, PID: pid}
+	b := store.AgyBinding{Conversation: conv, Address: addr, Token: token, Exe: filepath.Join(f.bin, "agy"), Session: a.Session, PID: pid}
 	if err := f.st.BindAgy(a.Block, b); err != nil {
 		f.t.Fatal(err)
 	}
@@ -46,7 +56,7 @@ func (f *fixture) record(id string) store.Record {
 
 func TestAgyIdleIsTurn(t *testing.T) {
 	f := setup(t)
-	a, _ := f.agyPane("T1", 0)
+	a, _ := f.agyPane("C1", "T1", 0)
 	e := f.queue(a.Session, a.Block, "first line\nsecond line")
 	want(t, f.attempt(e.ID), store.Read, "")
 	if got := received(a, 1); len(got) != 1 || got[0] != e.Render() {
@@ -57,26 +67,37 @@ func TestAgyIdleIsTurn(t *testing.T) {
 	}
 }
 
-// Typed input waits in agy's queue during a turn; the agent API adds it to
-// the running turn.
-func TestAgyBusyIsMidTurn(t *testing.T) {
+// Mid-turn messages hold for agy's PreInvocation/PostInvocation hooks rather
+// than calling agentapi or typing.
+func TestAgyWorkingHoldsForHooks(t *testing.T) {
 	f := setup(t)
-	a, _ := f.agyPane("T1", 0)
+	a, _ := f.agyPane("C1", "T1", 0)
 	a.Control("working")
 	e := f.queue(a.Session, a.Block, "hello")
-	want(t, f.attempt(e.ID), store.Read, "")
-	if r := f.record(e.ID); r.Proof != "agy_send_message" || r.Boundary != "mid_turn" {
-		t.Fatalf("record %+v", r)
-	}
-	if len(received(a, 1)) != 1 {
-		t.Fatal("not delivered")
+	want(t, f.attempt(e.ID), store.Queued, "busy")
+	if got := a.Submitted(); len(got) != 0 {
+		t.Fatalf("delivered mid-turn instead of holding for hooks: %q", agenttest.Joined(got))
 	}
 }
 
-// A message sent behind a permission prompt could be read as its answer.
+// Idle in Rex while GetConversation reports cancelling or running holds and keeps the binding.
+func TestAgyRunStateGatesIdleDelivery(t *testing.T) {
+	f := setup(t)
+	a, api := f.agyPane("C1", "T1", 0)
+	os.WriteFile(filepath.Join(api, "run_state"), []byte("RUN_STATE_CANCELLING"), 0o600)
+	e := f.queue(a.Session, a.Block, "hello")
+	want(t, f.attempt(e.ID), store.Queued, "cancelling")
+	os.WriteFile(filepath.Join(api, "run_state"), []byte("RUN_STATE_RUNNING"), 0o600)
+	want(t, f.attempt(e.ID), store.Queued, "agy_running")
+	if _, ok := f.st.AgyBinding(a.Block); !ok {
+		t.Fatal("binding deleted on non-idle runState")
+	}
+}
+
+// A message sent behind a permission prompt or question could collide.
 func TestAgyModalHolds(t *testing.T) {
 	f := setup(t)
-	a, _ := f.agyPane("T1", 0)
+	a, _ := f.agyPane("C1", "T1", 0)
 	a.Control("blocked")
 	e := f.queue(a.Session, a.Block, "hello")
 	want(t, f.attempt(e.ID), store.Queued, "modal")
@@ -85,28 +106,42 @@ func TestAgyModalHolds(t *testing.T) {
 	}
 }
 
-// A rejected call sent nothing, so the same attempt may type. The stale
-// binding goes: its token will not work again.
-func TestAgyRejectedFallsBackToTyping(t *testing.T) {
+// A stale token unbinds and holds, never falling back to typing.
+func TestAgyBadTokenUnbindsAndHolds(t *testing.T) {
 	f := setup(t)
-	a, _ := f.agyPane("stale", 0)
+	a, _ := f.agyPane("C1", "stale", 0)
 	e := f.queue(a.Session, a.Block, "hello")
-	want(t, f.attempt(e.ID), store.Submitted, "")
-	if r := f.record(e.ID); r.Proof != "rex_submit" {
-		t.Fatalf("record %+v", r)
-	}
+	want(t, f.attempt(e.ID), store.Queued, "agy_token_stale")
 	if _, ok := f.st.AgyBinding(a.Block); ok {
-		t.Fatal("rejected binding kept")
+		t.Fatal("stale-token binding kept")
 	}
-	if got := a.Submitted(); len(got) != 1 {
-		t.Fatalf("agy received %q", agenttest.Joined(got))
+	if got := a.Submitted(); len(got) != 0 {
+		t.Fatalf("typed into agy after auth failure: %q", agenttest.Joined(got))
+	}
+}
+
+// A missing conversation or transient rejection holds and keeps the binding.
+func TestAgyTransientRejectAndNotFoundKeepBinding(t *testing.T) {
+	f := setup(t)
+	a, api := f.agyPane("C1", "T1", 0)
+	os.WriteFile(filepath.Join(api, "reject"), nil, 0o600)
+	e := f.queue(a.Session, a.Block, "hello")
+	want(t, f.attempt(e.ID), store.Queued, "agy_rejected")
+	if _, ok := f.st.AgyBinding(a.Block); !ok {
+		t.Fatal("transient reject deleted binding")
+	}
+	a2, _ := f.agyPane("C-old", "T1", 0)
+	e2 := f.queue(a2.Session, a2.Block, "hello")
+	want(t, f.attempt(e2.ID), store.Queued, "agy_conversation_missing")
+	if _, ok := f.st.AgyBinding(a2.Block); !ok {
+		t.Fatal("missing conversation deleted binding")
 	}
 }
 
 // A reply Roar cannot read may follow a delivery. Never send twice.
 func TestAgyGarbledIsUnknown(t *testing.T) {
 	f := setup(t)
-	a, api := f.agyPane("T1", 0)
+	a, api := f.agyPane("C1", "T1", 0)
 	if err := os.WriteFile(filepath.Join(api, "garble"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -118,23 +153,27 @@ func TestAgyGarbledIsUnknown(t *testing.T) {
 }
 
 // A binding from an agy that has exited holds a dead token. It is deleted,
-// and the message is typed into whatever agy runs now.
-func TestAgyDeadBindingDeleted(t *testing.T) {
+// and the message holds as unbound_agy without typing.
+func TestAgyDeadBindingDeletedAndHoldsUnbound(t *testing.T) {
 	f := setup(t)
-	a, _ := f.agyPane("T1", 1)
+	a, _ := f.agyPane("C1", "T1", 1)
 	e := f.queue(a.Session, a.Block, "hello")
-	want(t, f.attempt(e.ID), store.Submitted, "")
+	want(t, f.attempt(e.ID), store.Queued, "unbound_agy")
 	if _, ok := f.st.AgyBinding(a.Block); ok {
 		t.Fatal("dead binding kept")
 	}
+	if got := a.Submitted(); len(got) != 0 {
+		t.Fatalf("typed into unbound agy: %q", agenttest.Joined(got))
+	}
 }
 
-// Without a binding, a working agy waits like Claude: typed input would
-// only join its queue.
-func TestAgyUnboundWaitsWhileBusy(t *testing.T) {
+// Without a binding, an agy pane holds as unbound_agy rather than typing.
+func TestAgyUnboundNeverTypes(t *testing.T) {
 	f := setup(t)
 	a := agenttest.Start(t, f.rex, f.bin, "agy")
-	a.Control("working")
 	e := f.queue(a.Session, a.Block, "hello")
-	want(t, f.attempt(e.ID), store.Queued, "busy")
+	want(t, f.attempt(e.ID), store.Queued, "unbound_agy")
+	if got := a.Submitted(); len(got) != 0 {
+		t.Fatalf("typed into unbound agy: %q", agenttest.Joined(got))
+	}
 }

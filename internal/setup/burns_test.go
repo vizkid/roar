@@ -36,17 +36,24 @@ func TestBurnsDeclaration(t *testing.T) {
 				Timeout        int
 			} `json:"hooks"`
 		} `json:"codex"`
+		Antigravity struct {
+			PluginDir  string `json:"plugin_dir"`
+			InitPrompt string `json:"init_prompt"`
+		} `json:"antigravity"`
 	}
 	if err := json.Unmarshal(b, &d); err != nil {
 		t.Fatalf("%v: %s", err, b)
 	}
-	c, x := d.Claude, d.Codex
+	c, x, a := d.Claude, d.Codex, d.Antigravity
 	if len(c.ChannelServers) != 1 || c.ChannelServers[0] != "roar" ||
 		len(c.MCP) != 1 || c.MCP[0].Name != "roar" || c.MCP[0].Command != roar || len(c.MCP[0].Args) != 1 || c.MCP[0].Args[0] != "mcp" {
 		t.Fatalf("claude part %+v", c)
 	}
 	if len(x.Hooks) != 1 || x.Hooks[0].Event != "SessionStart" || x.Hooks[0].Command != hookCommand(roar) || x.Hooks[0].Timeout != 5 {
 		t.Fatalf("codex part %+v", x)
+	}
+	if a.PluginDir != AgyPluginDir(filepath.Join(home, ".gemini")) || a.InitPrompt != "/roar-bind" {
+		t.Fatalf("antigravity part %+v", a)
 	}
 	if got, err := Burns(home, roar); err != nil || got != "ok" {
 		t.Fatalf("second run: %q %v", got, err)

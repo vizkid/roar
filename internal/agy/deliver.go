@@ -16,15 +16,24 @@ import (
 // DeliverTimeout bounds one `agentapi send-message` call.
 var DeliverTimeout = 15 * time.Second // agy.deliver_timeout
 
+// Status is the outcome of one `agentapi send-message` attempt.
+type Status int
+
+const (
+	Delivered  Status = iota // accepted by agy; message is now read
+	Rejected                 // agy refused transiently; message returned to queued
+	AuthFailed               // agy rejected the CSRF token; binding is dead
+	NotFound                 // conversation missing; token may still be live
+	Uncertain                // call may have reached agy; message is now unknown
+)
+
 // Deliver sends one claimed, queued message to the bound conversation.
-// boundary is "turn" for an agy at rest and "mid_turn" for a working one.
-// It returns false when agy refused the call: nothing was sent, the message
-// is queued again, and the caller may type it instead.
-func Deliver(ctx context.Context, c *store.Claim, b store.AgyBinding, boundary, writer string, now func() time.Time) (bool, error) {
+// boundary is "turn" for an agy at rest.
+func Deliver(ctx context.Context, c *store.Claim, b store.AgyBinding, boundary, writer string, now func() time.Time) (Status, error) {
 	// Record the write first: a crash after it must not look queued.
 	t := now()
 	if err := c.Move(store.Written, t, func(r *store.Record) { r.Writer, r.WrittenAt = writer, t }); err != nil {
-		return true, err
+		return Uncertain, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, DeliverTimeout)
 	defer cancel()
@@ -34,7 +43,9 @@ func Deliver(ctx context.Context, c *store.Claim, b store.AgyBinding, boundary, 
 	cmd.Stdout = &buf
 	if err := cmd.Start(); err != nil {
 		// agy never ran, so nothing was sent.
-		return false, c.Move(store.Queued, now(), func(r *store.Record) { r.Writer, r.Reason = "", "agy_start: "+err.Error() })
+		return Rejected, c.Move(store.Queued, now(), func(r *store.Record) {
+			r.Writer, r.HoldReason, r.Reason = "", "agy_rejected", "agy_start: "+err.Error()
+		})
 	}
 	err := cmd.Wait()
 	out := []byte(buf.String())
@@ -47,10 +58,19 @@ func Deliver(ctx context.Context, c *store.Claim, b store.AgyBinding, boundary, 
 	parsed := ctx.Err() == nil && json.Unmarshal(out, &reply) == nil
 	switch {
 	case parsed && len(reply.Response.SendMessage) > 0 && string(reply.Response.SendMessage) != "null":
-		return true, c.Move(store.Read, now(), func(r *store.Record) { r.Proof, r.Boundary = "agy_send_message", boundary })
+		return Delivered, c.Move(store.Read, now(), func(r *store.Record) { r.Proof, r.Boundary = "agy_send_message", boundary })
 	case parsed && reply.Error != "":
-		// agy answered and sent nothing, as for a stale token.
-		return false, c.Move(store.Queued, now(), func(r *store.Record) { r.Writer, r.Reason = "", reply.Error })
+		// agy answered and sent nothing.
+		st, hold := Rejected, "agy_rejected"
+		switch {
+		case isAuthError(reply.Error):
+			st, hold = AuthFailed, "agy_token_stale"
+		case isNotFoundError(reply.Error):
+			st, hold = NotFound, "agy_conversation_missing"
+		}
+		return st, c.Move(store.Queued, now(), func(r *store.Record) {
+			r.Writer, r.HoldReason, r.Reason = "", hold, reply.Error
+		})
 	default:
 		// The call may have reached agy. Never send it again.
 		reason := "agy_reply_unreadable"
@@ -59,7 +79,7 @@ func Deliver(ctx context.Context, c *store.Claim, b store.AgyBinding, boundary, 
 		} else if err != nil && len(out) == 0 {
 			reason = "agy_failed: " + err.Error()
 		}
-		return true, c.Move(store.Unknown, now(), func(r *store.Record) { r.Reason = reason })
+		return Uncertain, c.Move(store.Unknown, now(), func(r *store.Record) { r.Reason = reason })
 	}
 }
 

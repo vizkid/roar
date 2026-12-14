@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/vizkid/rexkit/rex"
+	"github.com/vizkid/roar/internal/agy"
 	"github.com/vizkid/roar/internal/claude"
 	"github.com/vizkid/roar/internal/codex"
 	"github.com/vizkid/roar/internal/ready"
@@ -17,8 +18,8 @@ import (
 )
 
 // paneRow is one pane of `roar panes`. Path is how Roar would deliver to
-// the pane now: channel (Claude), codex_native, agy_native, typed, or none
-// when no agent runs there. Note says why a native path is not in use.
+// the pane now: channel (Claude), codex_native, agy_native, typed, hold, or
+// none when no agent runs there. Note says why a native path is not in use.
 type paneRow struct {
 	Session string `json:"session"`
 	Host    string `json:"host,omitempty"`
@@ -185,9 +186,12 @@ func deliveryPath(ctx context.Context, st *store.Store, block, agent string, pid
 		b, ok := st.AgyBinding(block)
 		switch {
 		case !ok:
-			return "typed", "unbound_agy"
+			return "hold", "unbound_agy"
 		case b.PID != pid:
-			return "typed", "agy_binding_stale"
+			return "hold", "agy_binding_stale"
+		}
+		if ok, why := agy.Reachable(ctx, b); !ok {
+			return "hold", why
 		}
 		return "agy_native", ""
 	}

@@ -2,6 +2,9 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,19 +17,65 @@ import (
 	"github.com/vizkid/roar/internal/store"
 )
 
-var agyVars = map[string]string{
-	"ANTIGRAVITY_CONVERSATION_ID": "C1",
-	"ANTIGRAVITY_LS_ADDRESS":      "localhost:4242",
-	"ANTIGRAVITY_CSRF_TOKEN":      "secret-token",
-	"ANTIGRAVITY_AGENTAPI_EXE":    "/opt/agy",
+const testAgyToken = "secret-token"
+
+// fakeAgyAPI serves ConversationService/GetConversation for bind and hook tests.
+// Conversations starting with "sub" report ParentConversationID="C1", RootConversationID="C1".
+func fakeAgyAPI(t *testing.T) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/product.v1.ConversationService/GetConversation" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("x-antigravity-csrf-token") != testAgyToken {
+			w.WriteHeader(http.StatusUnauthorized)
+			w.Write([]byte(`{"code":"unauthenticated","message":"bad csrf"}`))
+			return
+		}
+		var req struct {
+			ConversationID string `json:"conversationId"`
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		if strings.HasPrefix(req.ConversationID, "sub") {
+			json.NewEncoder(w).Encode(map[string]any{
+				"metadata": map[string]string{
+					"conversationId":       req.ConversationID,
+					"parentConversationId": "C1",
+					"rootConversationId":   "C1",
+				},
+				"state": map[string]string{"runState": "RUN_STATE_RUNNING"},
+			})
+			return
+		}
+		if req.ConversationID == "missing" {
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"code":"not_found","message":"conversation not found"}`))
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{
+			"metadata": map[string]string{
+				"conversationId":     req.ConversationID,
+				"rootConversationId": req.ConversationID,
+			},
+			"state": map[string]string{"runState": "RUN_STATE_IDLE"},
+		})
+	}))
+	t.Cleanup(srv.Close)
+	return strings.TrimPrefix(srv.URL, "http://")
 }
 
 // runAgy runs one roar command in pane p with agy's variables added.
-func (h *harness) runAgy(p pane, args ...string) (code int, stdout, stderr string) {
+func (h *harness) runAgy(p pane, addr string, args ...string) (code int, stdout, stderr string) {
 	var out, errb bytes.Buffer
-	vars := map[string]string{"ROAR_HOME": h.home, "REX_SESSION": p.session, "REX_BLOCK": p.block}
-	for k, v := range agyVars {
-		vars[k] = v
+	vars := map[string]string{
+		"ROAR_HOME":                   h.home,
+		"REX_SESSION":                 p.session,
+		"REX_BLOCK":                   p.block,
+		"ANTIGRAVITY_CONVERSATION_ID": "C1",
+		"ANTIGRAVITY_LS_ADDRESS":      addr,
+		"ANTIGRAVITY_CSRF_TOKEN":      testAgyToken,
+		"ANTIGRAVITY_AGENTAPI_EXE":    "/opt/agy",
 	}
 	code = Main(args, Env{
 		Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb,
@@ -38,7 +87,7 @@ func (h *harness) runAgy(p pane, args ...string) (code int, stdout, stderr strin
 
 // fakeAgy runs the shell command script from a program named agy in a new pane, with agy's
 // variables set, and returns the pane and a file the script may write.
-func (h *harness) fakeAgy(script string) (pane, string, string) {
+func (h *harness) fakeAgy(script string, extra map[string]string) (pane, string, string) {
 	h.t.Helper()
 	dir := h.t.TempDir()
 	roar := filepath.Join(dir, "roar")
@@ -52,13 +101,25 @@ func (h *harness) fakeAgy(script string) (pane, string, string) {
 		h.t.Fatal(err)
 	}
 	outFile := filepath.Join(dir, "out")
-	cmd := []string{"env", "ROAR_HOME=" + h.home, "ROAR=" + roar, "OUT=" + outFile}
-	for k, v := range agyVars {
+	vars := map[string]string{
+		"ROAR_HOME":                   h.home,
+		"ROAR":                        roar,
+		"OUT":                         outFile,
+		"ANTIGRAVITY_CONVERSATION_ID": "C1",
+		"ANTIGRAVITY_LS_ADDRESS":      fakeAgyAPI(h.t),
+		"ANTIGRAVITY_CSRF_TOKEN":      testAgyToken,
+		"ANTIGRAVITY_AGENTAPI_EXE":    "/opt/agy",
+	}
+	for k, v := range extra {
+		vars[k] = v
+	}
+	cmd := []string{"env"}
+	for k, v := range vars {
 		cmd = append(cmd, k+"="+v)
 	}
 	label := rextest.Label("agy")
 	session, block := rextest.Session(h.t, h.rex, label, append(cmd, agy)...)
-	return pane{label, session, block}, outFile, agy
+	return pane{label, session, block}, outFile, vars["ANTIGRAVITY_LS_ADDRESS"]
 }
 
 func waitAgyBinding(t *testing.T, home, block string) (store.AgyBinding, bool) {
@@ -75,13 +136,13 @@ func waitAgyBinding(t *testing.T, home, block string) (store.AgyBinding, bool) {
 // bind agy` records them for the pane whose foreground agy is its ancestor.
 func TestBindAgyOwnPane(t *testing.T) {
 	h := newHarness(t)
-	p, out, _ := h.fakeAgy(`"$ROAR" bind agy >"$OUT" 2>&1`)
+	p, out, addr := h.fakeAgy(`"$ROAR" bind agy >"$OUT" 2>&1`, nil)
 	b, ok := waitAgyBinding(t, h.home, p.block)
 	proc, err := h.rex.Process(t.Context(), p.session, p.block)
 	if !ok || err != nil || proc.Foreground == nil {
 		t.Fatalf("no binding: %v %v", ok, err)
 	}
-	want := store.AgyBinding{Conversation: "C1", Address: "localhost:4242", Token: "secret-token", Exe: "/opt/agy",
+	want := store.AgyBinding{Conversation: "C1", Address: addr, Token: testAgyToken, Exe: "/opt/agy",
 		Session: p.session, PID: proc.Foreground.PID, At: b.At}
 	if b != want || b.At.IsZero() {
 		t.Fatalf("binding %+v, want %+v", b, want)
@@ -93,10 +154,23 @@ func TestBindAgyOwnPane(t *testing.T) {
 	}
 }
 
+// A subagent running roar bind agy resolves and binds the root conversation.
+func TestBindAgySubagentBindsRoot(t *testing.T) {
+	h := newHarness(t)
+	p, _, _ := h.fakeAgy(`"$ROAR" bind agy >"$OUT" 2>&1`, map[string]string{"ANTIGRAVITY_CONVERSATION_ID": "sub-child"})
+	b, ok := waitAgyBinding(t, h.home, p.block)
+	if !ok {
+		t.Fatal("subagent did not bind root")
+	}
+	if b.Conversation != "C1" {
+		t.Fatalf("bound %q, want root C1", b.Conversation)
+	}
+}
+
 // Any other roar command agy runs binds too, and prints nothing about it.
 func TestAgyCommandBindsSilently(t *testing.T) {
 	h := newHarness(t)
-	p, out, _ := h.fakeAgy(`"$ROAR" inbox >"$OUT" 2>&1`)
+	p, out, _ := h.fakeAgy(`"$ROAR" inbox >"$OUT" 2>&1`, nil)
 	if _, ok := waitAgyBinding(t, h.home, p.block); !ok {
 		t.Fatal("inbox did not bind")
 	}
@@ -108,8 +182,9 @@ func TestAgyCommandBindsSilently(t *testing.T) {
 
 func TestBindAgyRefusesOutsideAgy(t *testing.T) {
 	h := newHarness(t)
+	addr := fakeAgyAPI(t)
 	shell := h.pane("shell")
-	code, out, errs := h.runAgy(shell, "bind", "agy")
+	code, out, errs := h.runAgy(shell, addr, "bind", "agy")
 	if code != 2 || !strings.Contains(errs, "not_agy_pane") || out != "" {
 		t.Fatalf("shell pane: %d %q %q", code, out, errs)
 	}
@@ -129,9 +204,9 @@ func TestBindAgyRefusesOutsideAgy(t *testing.T) {
 // bind agy's pane.
 func TestBindAgyIgnoresInheritedPane(t *testing.T) {
 	h := newHarness(t)
-	p, _, _ := h.fakeAgy("")
+	p, _, addr := h.fakeAgy("", nil)
 	time.Sleep(500 * time.Millisecond)
-	code, _, errs := h.runAgy(p, "bind", "agy")
+	code, _, errs := h.runAgy(p, addr, "bind", "agy")
 	if code != 2 || !strings.Contains(errs, "inherited_pane") || strings.Contains(errs, "secret") {
 		t.Fatalf("inherited pane: %d %q", code, errs)
 	}

@@ -29,9 +29,10 @@ func (d *Deliverer) codex(ctx context.Context, c *store.Claim) (bool, error) {
 	return codex.Deliver(ctx, c, b, writer, d.Now)
 }
 
-// agy delivers through Antigravity's agent API while the pane's binding is
-// live. A binding whose agy is gone, or whose token agy refused, is deleted:
-// its token cannot work again. It returns false when it sent nothing.
+// agy delivers to a bound Antigravity pane when both Rex and agy's local API
+// report the conversation idle. Mid-turn messages hold so agy's PreInvocation
+// and PostInvocation hooks inject them safely without colliding with prompts.
+// Antigravity never falls back to terminal typing.
 func (d *Deliverer) agy(ctx context.Context, c *store.Claim) (bool, error) {
 	to := c.Message().Envelope.To
 	b, ok := d.Store.AgyBinding(to.Block)
@@ -45,29 +46,64 @@ func (d *Deliverer) agy(ctx context.Context, c *store.Claim) (bool, error) {
 	if err != nil {
 		return false, nil // the proof reports it
 	}
-	if p.LastExit != nil || p.Foreground == nil || p.Foreground.PID != b.PID || p.Foreground.Agent() != "agy" {
+	if p.LastExit != nil || p.Foreground == nil || p.Foreground.Agent() != "agy" {
 		d.Store.UnbindAgy(to.Block)
 		return false, nil
 	}
-	st, err := d.Rex.ProgramStatus(ctx, to.Session, to.Block)
-	if err != nil || st == nil || st.Owner == nil || st.Owner.PID != b.PID {
-		return false, nil // the proof waits for a fresh status
+	if p.Foreground.PID != b.PID {
+		d.Store.UnbindAgy(to.Block)
+		_, err := d.hold(c, "unbound_agy")
+		return true, err
 	}
-	var boundary string
+	st, err := d.Rex.ProgramStatus(ctx, to.Session, to.Block)
+	if err != nil || st == nil {
+		_, err := d.hold(c, "no_status")
+		return true, err
+	}
+	if st.Owner == nil || st.Owner.PID != b.PID {
+		_, err := d.hold(c, "stale_status")
+		return true, err
+	}
 	switch st.State {
 	case "idle", "done":
-		boundary = "turn"
 	case "working":
-		boundary = "mid_turn"
+		// Hooks deliver mid-turn; roard wakes when Rex reports done/idle.
+		_, err := d.hold(c, "busy")
+		return true, err
 	default:
-		// A message sent behind a permission prompt could read as its answer.
+		// A message sent behind a permission prompt or question could collide.
 		_, err := d.hold(c, "modal")
 		return true, err
 	}
+	info, err := agy.GetConversation(ctx, b.Address, b.Token, b.Conversation)
+	if err != nil {
+		reason := "agy_rejected"
+		switch {
+		case errors.Is(err, agy.ErrUnauthenticated):
+			d.Store.UnbindAgy(to.Block)
+			reason = "agy_token_stale"
+		case errors.Is(err, agy.ErrNotFound):
+			reason = "agy_conversation_missing"
+		case errors.Is(err, agy.ErrUnreachable):
+			reason = "agy_api_unreachable"
+		}
+		_, err := d.hold(c, reason)
+		return true, err
+	}
+	switch info.RunState {
+	case "RUN_STATE_IDLE":
+	case "RUN_STATE_CANCELLING":
+		_, err := d.hold(c, "cancelling")
+		return true, err
+	default:
+		// Rex already reported rest, so use agy_running (not busy) to keep gap retries active.
+		_, err := d.hold(c, "agy_running")
+		return true, err
+	}
 	writer := fmt.Sprintf("agy:%d:%d", os.Getpid(), time.Now().UnixNano())
-	sent, err := agy.Deliver(ctx, c, b, boundary, writer, d.Now)
-	if !sent && err == nil {
+	status, err := agy.Deliver(ctx, c, b, "turn", writer, d.Now)
+	if status == agy.AuthFailed {
 		d.Store.UnbindAgy(to.Block)
 	}
-	return sent, err
+	return true, err
 }
