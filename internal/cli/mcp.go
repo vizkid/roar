@@ -10,6 +10,7 @@ import (
 
 	"github.com/vizkid/rexkit/rex"
 	"github.com/vizkid/roar/internal/claude"
+	"github.com/vizkid/roar/internal/ready"
 )
 
 // cmdMCP is the adapter Claude starts as its MCP server. It never fails
@@ -37,7 +38,7 @@ func cmdMCP(ctx context.Context, env Env, _ []string) error {
 		ParentArgs: parentArgs,
 		Transcript: claude.TranscriptLocator(configDir, ppid),
 		AgentStatus: func(ctx context.Context) (claude.Status, error) {
-			s, err := rc.ProgramStatus(ctx, session, block)
+			s, err := ready.ProgramStatus(ctx, rc, session, block)
 			if err != nil {
 				return claude.Status{}, err
 			}

@@ -197,11 +197,16 @@ Roar reads it with the block's `program_status` method and watches `program_stat
 
 | Status | Meaning for Roar |
 | --- | --- |
-| `working` | Mid-turn |
+| `working` | Mid-turn, except for Claude’s background shell report below |
 | `done` | The turn finished. It stays `done` until the next input. Roar treats it like `idle`. |
 | `idle` | At rest |
 | `blocked` | Waiting on a modal, such as a permission prompt (`kind` says which) |
 | No record | Starting up, in a dialog before the agent reports, or not an agent |
+
+Claude can report `working` after a turn ends while background shells run.
+Roar treats the root report as `done` when the app is `claude-code`, the state is `working`, and `kind` is empty.
+The entire `msg` must match `1 shell still running` or `N shells still running` for an integer N of at least two.
+Roar keeps the original owner and timestamp. Child records never establish rest.
 
 A record counts only when its owner's PID and name match the block's foreground process. The system reuses PIDs, and a killed agent leaves a stale record behind.
 
@@ -300,7 +305,7 @@ The boundary matters. Claude shows a mid-turn message to the model as untrusted 
 
 ### Request timing
 
-The Claude adapter writes a `request` only when Rex reports the agent `idle` or `done`.
+The Claude adapter writes a `request` only when the [agent status](#agent-activity-from-rex) resolves to `idle` or `done`.
 It writes an `inform` at any time.
 If Claude starts a turn between the check and the write, the receipt records `mid_turn` and the sender sees it.
 

@@ -41,7 +41,7 @@ func ProbeProcess(ctx context.Context, c rex.Client, session, block string, want
 	if s.Process.Foreground == nil || s.Process.LastExit != nil {
 		return fresh(decideProcessAndStatus(s, wantPID))
 	}
-	if s.Status, err = c.ProgramStatus(ctx, session, block); err != nil {
+	if s.Status, err = ProgramStatus(ctx, c, session, block); err != nil {
 		return fresh(result(Wait, "probe_failed"))
 	}
 	if gate := decideProcessAndStatus(s, wantPID); gate.Verdict != Empty {
@@ -70,7 +70,7 @@ func Status(ctx context.Context, c rex.Client, session, block string, wantPID in
 	if s.Process, err = c.Process(ctx, session, block); err != nil {
 		return result(Refuse, "dead_pane")
 	}
-	if s.Status, err = c.ProgramStatus(ctx, session, block); err != nil {
+	if s.Status, err = ProgramStatus(ctx, c, session, block); err != nil {
 		return result(Wait, "probe_failed")
 	}
 	if time.Since(start) > Freshness {
