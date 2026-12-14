@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/vizkid/roar/internal/envelope"
+	"github.com/vizkid/roar/internal/home"
 )
 
 var (
@@ -53,11 +54,11 @@ func DefaultRoot() (string, error) {
 	if v := os.Getenv("XDG_STATE_HOME"); v != "" {
 		return filepath.Join(v, "roar"), nil
 	}
-	home, err := os.UserHomeDir()
+	dir, err := home.Account()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".local", "state", "roar"), nil
+	return filepath.Join(dir, ".local", "state", "roar"), nil
 }
 
 // Open creates the directory layout if needed.
